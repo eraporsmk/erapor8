@@ -192,7 +192,8 @@
     <table width="100%" style="margin-top:50px;">
         <tr>
             <td style="width: 15%;padding:5px;"></td>
-            <td style="width: 15%;padding:5px; vertical-align:top;" align="center">
+            {{-- vertical-align:middle = kotak foto di tengah tinggi blok tanda tangan, tidak sejajar baris tanggal --}}
+            <td style="width: 15%;padding:5px; vertical-align:middle;" align="center">
                 <table style="border-collapse:collapse; width:20mm;">
                     <tr>
                         <td style="width:20mm; height:27mm; border:1px solid #000000; text-align:center; vertical-align:middle;">
