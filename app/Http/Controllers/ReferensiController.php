@@ -964,6 +964,25 @@ class ReferensiController extends Controller
     }
     public function hapus_tp(){
         $find = TujuanPembelajaran::find(request()->tp_id);
+        if(!$find){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Data Tujuan Pembelajaran tidak ditemukan!',
+            ]);
+        }
+        // Mapping rombel (tp_mapel) boleh ikut terhapus (FK CASCADE), tapi TP yang sudah punya
+        // nilai / capaian kompetensi / rencana PKL tetap ditolak agar nilai siswa tidak hilang.
+        $dipakai = NilaiTp::where('tp_id', $find->tp_id)->count()
+            + TpNilai::where('tp_id', $find->tp_id)->count()
+            + TpPkl::where('tp_id', $find->tp_id)->count();
+        if($dipakai){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Tujuan Pembelajaran sudah dipakai di Nilai / Capaian Kompetensi / Rencana PKL, tidak bisa dihapus.',
+            ]);
+        }
         if($find->delete()){
             $data = [
                 'color' => 'success',
