@@ -184,22 +184,31 @@
     $extend = str_replace('Kepala Sekolah', '', $ks);
     $extend = str_replace(' ', '', $extend);
     ?>
+    {{--
+        Kotak Pas Foto 3 x 4 dipisah dari kolom tanda tangan (tabel sendiri berukuran tetap 30 x 40 mm),
+        supaya ukuran gambar tanda tangan (ttd_tinggi/ttd_lebar) tidak lagi ikut membesarkan kotak foto.
+        Dulu kotak memakai rowspan di tabel yang sama dengan baris tanda tangan.
+    --}}
     <table width="100%" style="margin-top:50px;">
         <tr>
-            <td style="width: 15%;padding:5px;" rowspan="5"></td>
-            <td style="width: 15%;padding:5px; border:1px solid #000000;" rowspan="5" align="center">
-                Pas Foto<br>3 x 4
+            <td style="width: 15%;padding:5px;"></td>
+            <td style="width: 15%;padding:5px; vertical-align:top;" align="center">
+                <table style="border-collapse:collapse; width:30mm;">
+                    <tr>
+                        <td style="width:30mm; height:40mm; border:1px solid #000000; text-align:center; vertical-align:middle;">
+                            Pas Foto<br>3 x 4
+                        </td>
+                    </tr>
+                </table>
             </td>
-            <td style="width: 15%;padding-right:0px; vertical-align:top;" rowspan="5" class="text-right">
+            <td style="width: 15%;padding-right:0px; vertical-align:top;" class="text-right">
                 <br>{{ $extend }}
             </td>
-            <td style="width: 50%;padding:5px;">
-                {{ str_replace('Kab. ', '', $pd->sekolah->kabupaten) }},
-                {{ $pd->diterima }}<br />{{ $jabatan }}
-            </td>
-        </tr>
-        <tr>
-            <td style="width: 50%;padding:5px;">
+            <td style="width: 50%;padding:5px; vertical-align:top;">
+                <div style="padding-bottom:5px;">
+                    {{ str_replace('Kab. ', '', $pd->sekolah->kabupaten) }},
+                    {{ $pd->diterima }}<br />{{ $jabatan }}
+                </div>
                 @if (get_setting('ttd_kepsek', $pd->sekolah_id, $pd->kelas->semester_id))
                     <div>
                         <img src="{{ public_path('.' . get_setting('ttd_kepsek', $pd->sekolah_id, $pd->kelas->semester_id)) }}"
@@ -208,21 +217,9 @@
                             class="ttd_kepsek">
                     </div>
                 @else
-                    &nbsp;
+                    <div style="height:80px;">&nbsp;</div>
                 @endif
-
-            </td>
-        </tr>
-        @if (!get_setting('ttd_kepsek', $pd->sekolah_id, $pd->kelas->semester_id))
-            <tr>
-                <td style="width: 50%;padding:5px;">&nbsp;</td>
-            </tr>
-            <tr>
-                <td style="width: 50%;padding:5px;">&nbsp;</td>
-            </tr>
-        @endif
-        <tr>
-            <td style="width: 50%;padding:5px;">
+                <div style="padding-top:5px;">
                 <strong><u>
                         @if ($pd->kelas->sekolah->kasek)
                             {{ $pd->kelas->sekolah->kasek->nama_lengkap }}
@@ -236,6 +233,7 @@
                 @elseif($pd->kelas->sekolah->kepala_sekolah)
                     {{ $pd->kelas->sekolah->kepala_sekolah?->nip }}
                 @endif
+                </div>
             </td>
         </tr>
     </table>
