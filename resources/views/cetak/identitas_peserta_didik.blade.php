@@ -185,7 +185,7 @@
     $extend = str_replace(' ', '', $extend);
     ?>
     {{--
-        Kotak Pas Foto 3 x 4 dipisah dari kolom tanda tangan (tabel sendiri berukuran tetap 24 x 32 mm, rasio 3:4),
+        Kotak Pas Foto 3 x 4 dipisah dari kolom tanda tangan (tabel sendiri berukuran tetap 20 x 27 mm, rasio 3:4),
         supaya ukuran gambar tanda tangan (ttd_tinggi/ttd_lebar) tidak lagi ikut membesarkan kotak foto.
         Dulu kotak memakai rowspan di tabel yang sama dengan baris tanda tangan.
     --}}
@@ -193,9 +193,9 @@
         <tr>
             <td style="width: 15%;padding:5px;"></td>
             <td style="width: 15%;padding:5px; vertical-align:top;" align="center">
-                <table style="border-collapse:collapse; width:24mm;">
+                <table style="border-collapse:collapse; width:20mm;">
                     <tr>
-                        <td style="width:24mm; height:32mm; border:1px solid #000000; text-align:center; vertical-align:middle;">
+                        <td style="width:20mm; height:27mm; border:1px solid #000000; text-align:center; vertical-align:middle;">
                             Pas Foto<br>3 x 4
                         </td>
                     </tr>
