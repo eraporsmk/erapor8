@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -416,6 +417,40 @@ class SettingController extends Controller
         })->paginate(request()->per_page);
         $roles = Role::whereNotIn('id', [1,2,6])->get();
         return response()->json(['status' => 'success', 'data' => $data, 'roles' => $roles]);
+    }
+    /**
+     * Admin masuk sebagai guru (dari /pengaturan/pengguna) tanpa tahu password guru.
+     * Hanya admin periode aktif, hanya akun guru (guru_id terisi) di sekolah yang sama.
+     * Mengembalikan payload sama persis dengan login biasa (token Sanctum baru milik guru);
+     * frontend menyimpan sesi admin di localStorage "adminAsal" agar bisa "Kembali ke Admin".
+     */
+    public function login_sebagai(){
+        $semester = Semester::find(request()->semester_id);
+        $admin = request()->user();
+        if(!$semester || !$admin->hasRole('admin', $semester->nama)){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Hanya Administrator yang boleh masuk sebagai pengguna lain.',
+            ], 403);
+        }
+        $target = User::where('user_id', request()->user_id)
+            ->where('sekolah_id', $admin->sekolah_id)
+            ->whereNotNull('guru_id')
+            ->first();
+        if(!$target){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Pengguna bukan guru di sekolah ini.',
+            ], 422);
+        }
+        Log::info('Admin masuk sebagai guru', [
+            'admin' => $admin->email,
+            'guru' => $target->email,
+            'ip' => request()->ip(),
+        ]);
+        return response()->json(app(AuthController::class)->loggedUser($target));
     }
     public function detil_user(){
         $team = Team::where('name', request()->periode_aktif)->first();

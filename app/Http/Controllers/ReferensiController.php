@@ -1099,8 +1099,12 @@ class ReferensiController extends Controller
             );
             $file_path = request()->template_excel->store('files', 'public');
             $id = (request()->cp_id) ?? request()->kompetensi_dasar_id;
-            Excel::import(new TemplateTp(request()->pembelajaran_id, request()->mata_pelajaran_id, $id), storage_path('/app/public/'.$file_path));
-            Storage::disk('public')->delete($file_path);
+            try {
+                // TemplateTp menolak (422 di kolom template_excel) berkas yang bukan template TP / berisi NISN / nama siswa
+                Excel::import(new TemplateTp(request()->pembelajaran_id, request()->mata_pelajaran_id, $id, request()->rombongan_belajar_id), storage_path('/app/public/'.$file_path));
+            } finally {
+                Storage::disk('public')->delete($file_path);
+            }
             $data = [
                 'icon' => 'success',
                 'title' => 'Berhasil!',

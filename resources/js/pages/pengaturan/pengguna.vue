@@ -290,6 +290,56 @@ const confirmDialog = () => {
 const confirmClose = async () => {
   await detilUser(dialogBody.value.userId)
 }
+// Masuk sebagai guru: sesi admin disimpan di localStorage "adminAsal" → tombol "Kembali ke Admin" di menu profil
+const loadingMasuk = ref([])
+const dialogMasuk = ref(false)
+const targetMasuk = ref(null)
+const tanyaMasuk = (item) => {
+  targetMasuk.value = item
+  dialogMasuk.value = true
+}
+const masukSebagai = async () => {
+  const item = targetMasuk.value
+  dialogMasuk.value = false
+  loadingMasuk.value[item.user_id] = true
+  await $api('/setting/login-sebagai', {
+    method: 'POST',
+    body: {
+      user_id: item.user_id,
+      semester_id: $semester.semester_id,
+    },
+    onResponse({ response }) {
+      const res = response._data
+      if (!response.ok || !res?.accessToken) {
+        loadingMasuk.value[item.user_id] = false
+        notif.value = { color: 'error', title: 'Gagal!', text: res?.text ?? 'Gagal masuk sebagai pengguna ini.' }
+        isAlertDialogVisible.value = true
+        return
+      }
+      // localStorage, bukan cookie: gabungan sesi admin bisa melewati batas 4 KB per cookie
+      if (!localStorage.getItem('adminAsal')) {
+        localStorage.setItem('adminAsal', JSON.stringify({
+          accessToken: useCookie('accessToken').value,
+          userData: useCookie('userData').value,
+          userAbilityRules: useCookie('userAbilityRules').value,
+          sekolah: useCookie('sekolah').value,
+          semester: useCookie('semester').value,
+          roles: useCookie('roles').value,
+          profilePhotoPath: useCookie('profilePhotoPath').value,
+        }))
+      }
+      useCookie('userAbilityRules').value = res.userAbility
+      useCookie('userData').value = res.userData
+      useCookie('accessToken').value = res.accessToken
+      useCookie('sekolah').value = res.sekolah
+      useCookie('semester').value = res.semester
+      useCookie('roles').value = res.roles
+      useCookie('profilePhotoPath').value = res.userData.profile_photo_path
+      // muat ulang penuh: $user/$semester/$roles dibaca dari cookie saat aplikasi dimuat
+      setTimeout(() => window.location.replace('/'), 100)
+    },
+  })
+}
 </script>
 
 <template>
@@ -362,8 +412,15 @@ const confirmClose = async () => {
         </template>
         <!-- Actions -->
         <template #item.actions="{ item }">
-          <VBtn :loading="loadings[item.user_id]" :disabled="loadings[item.user_id]" color="warning" icon="tabler-eye"
-            @click="detilUser(item.user_id)" />
+          <div class="d-flex gap-2 justify-center">
+            <VBtn :loading="loadings[item.user_id]" :disabled="loadings[item.user_id]" color="warning" icon="tabler-eye"
+              @click="detilUser(item.user_id)" />
+            <VBtn v-if="item.guru_id" :loading="loadingMasuk[item.user_id]" :disabled="loadingMasuk[item.user_id]"
+              color="primary" icon @click="tanyaMasuk(item)">
+              <VIcon icon="tabler-login-2" />
+              <VTooltip activator="parent" location="top">Masuk sebagai {{ item.name }}</VTooltip>
+            </VBtn>
+          </div>
         </template>
 
         <!-- pagination -->
@@ -460,6 +517,23 @@ const confirmClose = async () => {
       @close="confirmClose" />
     <AlertDialog v-model:isDialogVisible="isAlertDialogVisible" :confirm-color="notif.color"
       :confirm-title="notif.title" :confirm-msg="notif.text" @confirm="confirmDialog" />
+    <VDialog max-width="500" v-model="dialogMasuk">
+      <VCard class="text-center px-10 py-6">
+        <VCardText>
+          <VBtn icon variant="outlined" color="primary" class="my-4"
+            style=" block-size: 88px;inline-size: 88px; pointer-events: none;">
+            <VIcon icon="tabler-login-2" size="40" />
+          </VBtn>
+          <h6 class="text-lg font-weight-medium">Masuk sebagai {{ targetMasuk?.name }}?</h6>
+          <p class="mt-2">Anda akan melihat e-Rapor sebagai guru ini. Untuk kembali, buka menu profil (pojok kanan atas)
+            lalu klik <strong>Kembali ke Admin</strong>.</p>
+        </VCardText>
+        <VCardText class="d-flex align-center justify-center gap-2">
+          <VBtn variant="elevated" color="primary" @click="masukSebagai">Masuk</VBtn>
+          <VBtn color="secondary" variant="tonal" @click="dialogMasuk = false">Batal</VBtn>
+        </VCardText>
+      </VCard>
+    </VDialog>
     <VDialog max-width="500" v-model="generateUserDialog">
       <VCard class="text-center px-10 py-6">
         <VCardText>

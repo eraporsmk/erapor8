@@ -118,7 +118,7 @@ class AuthController extends Controller
             ],
         ]);
     }
-    private function loggedUser($user){
+    public function loggedUser($user){
         $semester = Semester::find(request()->semester_id);
         $team = Team::updateOrCreate([
             'name' => $semester->nama,
