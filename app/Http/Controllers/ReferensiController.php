@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Models\MataPelajaran;
 use App\Models\Ekstrakurikuler;
@@ -1099,16 +1100,28 @@ class ReferensiController extends Controller
             );
             $file_path = request()->template_excel->store('files', 'public');
             $id = (request()->cp_id) ?? request()->kompetensi_dasar_id;
+            // TemplateTp menolak (422 di kolom template_excel) berkas yang bukan template TP / berisi NISN / nama siswa.
+            // Error lain dikembalikan sebagai pesan jelas (bukan 500 polos yang tampil sebagai modal kosong).
+            $import = new TemplateTp(request()->pembelajaran_id, request()->mata_pelajaran_id, $id, request()->rombongan_belajar_id);
             try {
-                // TemplateTp menolak (422 di kolom template_excel) berkas yang bukan template TP / berisi NISN / nama siswa
-                Excel::import(new TemplateTp(request()->pembelajaran_id, request()->mata_pelajaran_id, $id, request()->rombongan_belajar_id), storage_path('/app/public/'.$file_path));
+                Excel::import($import, storage_path('/app/public/'.$file_path));
+            } catch (ValidationException $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                report($e);
+                return response()->json([
+                    'color' => 'error',
+                    'title' => 'Gagal!',
+                    'text' => 'Template TP gagal diproses. Pastikan berkas adalah Template TP (.xlsx) yang diunduh dari halaman ini dan belum diubah susunannya. Detail: '.Str::limit($e->getMessage(), 200),
+                ], 500);
             } finally {
                 Storage::disk('public')->delete($file_path);
             }
             $data = [
+                'color' => 'success',
                 'icon' => 'success',
                 'title' => 'Berhasil!',
-                'text' => 'Data Tujuan Pembelajaran (TP) berhasil disimpan!',
+                'text' => $import->jumlah.' Tujuan Pembelajaran (TP) berhasil disimpan dari template.',
                 'file_path' => $file_path,
             ];
         } else {

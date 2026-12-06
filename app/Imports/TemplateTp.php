@@ -9,6 +9,7 @@ use Maatwebsite\Excel\Concerns\ToCollection;
 use App\Models\TujuanPembelajaran;
 use App\Models\TpMapel;
 use App\Models\PesertaDidik;
+use App\Models\Pembelajaran;
 
 /**
  * Impor Template TP (unduhan.template_tp): judul di A1, data TP mulai baris 8 kolom B.
@@ -16,19 +17,31 @@ use App\Models\PesertaDidik;
  * Seluruh berkas DIPERIKSA DULU sebelum satu TP pun disimpan (semua atau tidak sama sekali).
  * Ditolak bila:
  *  - bukan Template Import TP (judul baris 1–7 tidak memuat "Tujuan Pembelajaran"), mis. lembar nilai;
- *  - ada isian TP yang hanya angka (NISN / nilai) atau sama dengan nama siswa di rombel terpilih.
+ *  - ada isian TP yang hanya angka (NISN / nilai) atau sama dengan nama siswa di rombel pembelajaran.
  * Kasus 12-2026: guru mengimpor lembar nilai → 27–28 TP berisi NISN / nama siswa.
  */
 class TemplateTp implements ToCollection
 {
     private const BARIS_DATA = 8;
 
+    public $pembelajaran_id;
+    public $mata_pelajaran_id;
+    public $id;
+    public array $rombongan_belajar_id = [];
+    /** jumlah TP yang tersimpan, untuk pesan berhasil */
+    public int $jumlah = 0;
+
     public function __construct($pembelajaran_id, $mata_pelajaran_id, $id, $rombongan_belajar_id = [])
     {
         $this->pembelajaran_id = $pembelajaran_id;
         $this->mata_pelajaran_id = $mata_pelajaran_id;
         $this->id = $id;
-        $this->rombongan_belajar_id = array_filter((array) $rombongan_belajar_id);
+        // Rombel diambil dari pembelajaran (pasti benar). Isian form TIDAK bisa dipercaya: halaman TP mengirim
+        // rombongan_belajar_id[] per KARAKTER UUID (string di-loop), jadi dari form hanya UUID utuh yang dipakai.
+        $this->rombongan_belajar_id = Pembelajaran::where('pembelajaran_id', $pembelajaran_id)
+            ->pluck('rombongan_belajar_id')
+            ->merge(array_filter((array) $rombongan_belajar_id, fn($v) => is_string($v) && Str::isUuid($v)))
+            ->filter()->unique()->values()->all();
     }
     public function collection(Collection $collection)
     {
@@ -49,6 +62,7 @@ class TemplateTp implements ToCollection
                     'tp_id' => $new_tp->tp_id,
                     'pembelajaran_id' => $this->pembelajaran_id,
                 ]);
+                $this->jumlah++;
             }
         }
     }
@@ -74,7 +88,7 @@ class TemplateTp implements ToCollection
             $baris = $i + 1;
             if(preg_match('/^[0-9\s.,\-\/]+$/', $deskripsi)){
                 $salah[] = "baris {$baris} ({$deskripsi})";
-            } elseif(isset($namaSiswa[Str::lower(preg_replace('/\s+/', ' ', $deskripsi))])){
+            } elseif(isset($namaSiswa[$this->kunci($deskripsi)])){
                 $salah[] = "baris {$baris} (nama siswa: {$deskripsi})";
             } else {
                 $daftar[] = $deskripsi;
@@ -90,7 +104,7 @@ class TemplateTp implements ToCollection
         return $daftar;
     }
 
-    /** @return array<string, true> nama siswa (huruf kecil) di rombel terpilih */
+    /** @return array<string, true> nama siswa (huruf kecil) di rombel pembelajaran */
     private function namaSiswa(): array
     {
         if(!$this->rombongan_belajar_id){
@@ -99,8 +113,13 @@ class TemplateTp implements ToCollection
         return PesertaDidik::query()
             ->whereHas('anggota_rombel', fn($q) => $q->whereIn('rombongan_belajar_id', $this->rombongan_belajar_id))
             ->pluck('nama')
-            ->mapWithKeys(fn($nama) => [Str::lower(preg_replace('/\s+/', ' ', trim($nama))) => true])
+            ->mapWithKeys(fn($nama) => [$this->kunci((string) $nama) => true])
             ->all();
+    }
+
+    private function kunci(string $teks): string
+    {
+        return Str::lower(preg_replace('/\s+/', ' ', trim($teks)));
     }
 
     private function tolak(string $pesan): void
