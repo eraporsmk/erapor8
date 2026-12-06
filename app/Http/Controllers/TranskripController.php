@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Exports\TranskripNilaiExport;
+use App\Exports\TranskripTemplateExport;
+use App\Imports\TranskripNilaiImport;
 use App\Models\PesertaDidik;
 use App\Models\RombonganBelajar;
 use App\Models\Semester;
@@ -27,11 +29,122 @@ class TranskripController extends Controller
             return $tolak;
         }
         $sekolahId = request()->user()->sekolah_id;
-        $ada = RombonganBelajar::where('sekolah_id', $sekolahId)->where('jenis_rombel', 1)->distinct()->pluck('semester_id');
+        // tingkat tertinggi per semester → mode "Khusus Kelas XII" hanya menampilkan semester yang punya rombel XII/XIII
+        $tingkatMaks = RombonganBelajar::where('sekolah_id', $sekolahId)->where('jenis_rombel', 1)
+            ->groupBy('semester_id')->selectRaw('semester_id, MAX(tingkat) as tingkat')->pluck('tingkat', 'semester_id');
+        $semester = Semester::whereIn('semester_id', $tingkatMaks->keys())->orderByDesc('semester_id')->get(['semester_id', 'nama'])
+            ->map(fn ($s) => ['semester_id' => $s->semester_id, 'nama' => $s->nama, 'ada_xii' => (int) $tingkatMaks[$s->semester_id] >= 12]);
         return response()->json([
-            'semester' => Semester::whereIn('semester_id', $ada)->orderByDesc('semester_id')->get(['semester_id', 'nama']),
+            'semester' => $semester,
             'setelan' => $this->transkrip->setelan($sekolahId),
         ]);
+    }
+
+    /** GET /api/transkrip/nilai?peserta_didik_id= — isi tabel Edit Nilai (nilai rapor + isian Admin per kolom). */
+    public function nilai()
+    {
+        if ($tolak = $this->bukanAdmin()) {
+            return $tolak;
+        }
+        $sekolahId = request()->user()->sekolah_id;
+        $pdId = (string) request()->peserta_didik_id;
+        $t = $this->siswaSekolah($pdId, $sekolahId) ? ($this->transkrip->untukSiswa([$pdId], $sekolahId)[$pdId] ?? null) : null;
+        if (!$t) {
+            return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Peserta didik tidak ditemukan.'], 404);
+        }
+        return response()->json([
+            'nama' => $t['siswa']->nama,
+            'kolom' => $t['kolom'],
+            'mapel' => collect($t['mapel'])->map(fn ($m) => collect($m)->only(['mata_pelajaran_id', 'nama', 'kelompok', 'rapor', 'manual', 'diharapkan']))->values(),
+        ]);
+    }
+
+    /** POST /api/transkrip/nilai — simpan isian Admin satu siswa (kosong / sama dengan rapor = pakai nilai rapor). */
+    public function simpan_nilai()
+    {
+        if ($tolak = $this->bukanAdmin()) {
+            return $tolak;
+        }
+        $data = request()->validate([
+            'peserta_didik_id' => ['required', 'string'],
+            'nilai' => ['present', 'array'],
+            'nilai.*.mata_pelajaran_id' => ['required', 'integer'],
+            'nilai.*.kunci' => ['required', 'string', 'regex:/^\d{1,2}-[12]$/'],
+            'nilai.*.nilai' => ['nullable', 'numeric', 'min:0', 'max:100'],
+        ], [
+            'nilai.*.nilai.numeric' => 'Nilai harus berupa angka.',
+            'nilai.*.nilai.min' => 'Nilai paling kecil 0.',
+            'nilai.*.nilai.max' => 'Nilai paling besar 100.',
+        ]);
+        $sekolahId = request()->user()->sekolah_id;
+        $hasil = $this->siswaSekolah($data['peserta_didik_id'], $sekolahId)
+            ? $this->transkrip->simpanIsian($sekolahId, $data['peserta_didik_id'], array_map(fn ($i) => [
+                'mata_pelajaran_id' => (int) $i['mata_pelajaran_id'],
+                'kunci' => $i['kunci'],
+                'nilai' => isset($i['nilai']) && $i['nilai'] !== '' ? (float) $i['nilai'] : null,
+            ], $data['nilai']))
+            : null;
+        if ($hasil === null) {
+            return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Peserta didik tidak ditemukan.'], 404);
+        }
+        return response()->json([
+            'color' => 'success',
+            'title' => 'Berhasil!',
+            'text' => "Nilai transkrip disimpan ({$hasil['disimpan']} isian baru/diubah, {$hasil['dihapus']} kembali ke nilai rapor).",
+        ]);
+    }
+
+    /** POST /api/transkrip/impor — unggah template Excel satu rombel. */
+    public function impor()
+    {
+        if ($tolak = $this->bukanAdmin()) {
+            return $tolak;
+        }
+        request()->validate([
+            'rombongan_belajar_id' => ['required', 'string'],
+            'berkas' => ['required', 'file', 'mimes:xlsx,xls', 'max:5120'],
+        ], [
+            'berkas.required' => 'Pilih berkas template Excel.',
+            'berkas.mimes' => 'Berkas harus Excel (.xlsx).',
+            'berkas.max' => 'Berkas maksimal 5 MB.',
+        ]);
+        $sekolahId = request()->user()->sekolah_id;
+        $rombel = RombonganBelajar::where('sekolah_id', $sekolahId)->find(request()->rombongan_belajar_id);
+        if (!$rombel) {
+            return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Rombongan belajar tidak ditemukan.'], 404);
+        }
+        $baris = Excel::toArray(new TranskripNilaiImport(), request()->file('berkas'))[0] ?? [];
+        $hasil = $this->transkrip->imporTemplate($baris, $this->idAnggota($rombel->rombongan_belajar_id), $sekolahId);
+        $berhasil = !$hasil['kesalahan'] || $hasil['disimpan'] || $hasil['dihapus'];
+        return response()->json([
+            'color' => $hasil['kesalahan'] ? 'warning' : 'success',
+            'title' => $berhasil ? 'Impor selesai' : 'Gagal!',
+            'text' => "{$hasil['disimpan']} nilai disimpan/diubah, {$hasil['dihapus']} kembali ke nilai rapor"
+                . ($hasil['dilewati'] ? ", {$hasil['dilewati']} dilewati (mapel bukan milik siswa)" : '') . '.',
+            'kesalahan' => array_slice($hasil['kesalahan'], 0, 50),
+        ]);
+    }
+
+    /** GET /downloads/transkrip-nilai-template/{sekolah_id}/{rombongan_belajar_id}/{kunci} — kunci mis. "11-1". */
+    public function template(string $sekolah_id, string $rombongan_belajar_id, string $kunci)
+    {
+        abort_unless(preg_match('/^\d{1,2}-[12]$/', $kunci), 404);
+        $rombel = RombonganBelajar::where('sekolah_id', $sekolah_id)->findOrFail($rombongan_belajar_id);
+        $pdIds = PesertaDidik::whereIn('peserta_didik_id', $this->idAnggota($rombel->rombongan_belajar_id))
+            ->orderByRaw('LOWER(nama)')->pluck('peserta_didik_id')->all();
+        [$tingkat, $semester] = explode('-', $kunci);
+        $label = 'Kelas ' . TranskripNilai::labelKelas((int) $tingkat) . ' Semester ' . $semester;
+        $judul = "Template Nilai Transkrip - {$rombel->nama} - {$label}";
+        return Excel::download(
+            new TranskripTemplateExport($this->transkrip->dataTemplate($pdIds, $sekolah_id, $kunci), $kunci, $judul),
+            clean($judul) . '.xlsx'
+        );
+    }
+
+    private function siswaSekolah(string $pesertaDidikId, string $sekolahId): bool
+    {
+        return DB::table('anggota_rombel')->where('peserta_didik_id', $pesertaDidikId)->where('sekolah_id', $sekolahId)
+            ->whereNull('deleted_at')->exists();
     }
 
     public function rombel()

@@ -179,6 +179,9 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::get('/rombel', [TranskripController::class, 'rombel']);
         Route::get('/siswa', [TranskripController::class, 'siswa']);
         Route::post('/setelan', [TranskripController::class, 'simpan_setelan']);
+        Route::get('/nilai', [TranskripController::class, 'nilai']);
+        Route::post('/nilai', [TranskripController::class, 'simpan_nilai']);
+        Route::post('/impor', [TranskripController::class, 'impor']);
     });
     Route::group(['prefix' => 'monitoring'], function () {
         Route::get('/', [MonitoringController::class, 'index']);

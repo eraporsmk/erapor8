@@ -4,6 +4,8 @@ import { buatZipPdf } from '@/utils/zipPdf'
 
 // Transkrip Nilai (Admin): Kelas X–XII per semester dari nilai akhir rapor — siswa aktif maupun alumni
 // (pilih tahun pelajaran lama). PDF per siswa / ZIP satu kelas (dirakit di browser), Excel per siswa / per kelas.
+// Mode "Khusus Kelas XII" hanya menampilkan rombel kelas akhir. Nilai yang tidak ada di rapor dapat diisi Admin
+// (Edit Nilai per siswa / impor template Excel per kelas) — tersimpan terpisah (transkrip_nilai_manual).
 definePage({
   meta: {
     action: 'read',
@@ -32,18 +34,40 @@ const pilihanDesimal = [
 ]
 const dateConfig = { locale: Indonesian, altFormat: 'j F Y', altInput: true }
 
+// Mode tampilan: semua rombel, atau khusus kelas akhir (XII; XIII untuk program 4 tahun)
+const mode = ref('semua')
+const semesterTampil = computed(() => mode.value === 'xii' ? daftarSemester.value.filter(s => s.ada_xii) : daftarSemester.value)
+const rombelTampil = computed(() => mode.value === 'xii' ? daftarRombel.value.filter(r => Number(r.tingkat) >= 12) : daftarRombel.value)
+
+const pilihSemesterAwal = () => {
+  const daftar = semesterTampil.value
+  const aktif = daftar.find(s => s.semester_id == $semester.semester_id)
+  pilih.value.semester_id = aktif ? aktif.semester_id : daftar[0]?.semester_id ?? null
+}
+
 onMounted(async () => {
   try {
     const { data } = await useApi(createUrl('/transkrip'))
     daftarSemester.value = data.value?.semester ?? []
     if (data.value?.setelan) setelan.value = { ...data.value.setelan }
-    const aktif = daftarSemester.value.find(s => s.semester_id == $semester.semester_id)
-    pilih.value.semester_id = aktif ? aktif.semester_id : daftarSemester.value[0]?.semester_id ?? null
+    pilihSemesterAwal()
     if (pilih.value.semester_id) await muatRombel()
   } finally {
     loading.value.awal = false
   }
 })
+
+const gantiMode = async () => {
+  if (!semesterTampil.value.some(s => s.semester_id == pilih.value.semester_id)) {
+    pilihSemesterAwal()
+    await muatRombel()
+    return
+  }
+  if (pilih.value.rombongan_belajar_id && !rombelTampil.value.some(r => r.rombongan_belajar_id === pilih.value.rombongan_belajar_id)) {
+    pilih.value.rombongan_belajar_id = null
+    siswa.value = []
+  }
+}
 
 const muatRombel = async () => {
   pilih.value.rombongan_belajar_id = null
@@ -149,6 +173,132 @@ const unduhZip = async () => {
   }
   zip.value.jalan = false
 }
+
+const tampilkanNotif = (ok, res, cadangan) => {
+  notif.value = {
+    color: ok ? (res?.color || 'success') : 'error',
+    title: ok ? (res?.title || 'Berhasil!') : 'Gagal!',
+    text: res?.text ?? res?.message ?? cadangan,
+  }
+  isAlertDialogVisible.value = true
+}
+
+// ── Edit Nilai satu siswa: nilai rapor + isian Admin per kolom (isian kosong = pakai nilai rapor) ──
+const edit = ref({ tampil: false, memuat: false, menyimpan: false, pd: null, nama: '', kolom: [], mapel: [], isian: {} })
+const kelasEdit = computed(() => {
+  const grup = []
+  edit.value.kolom.forEach(k => {
+    const akhir = grup[grup.length - 1]
+    if (akhir && akhir.kelas === k.kelas) akhir.jumlah++
+    else grup.push({ kelas: k.kelas, jumlah: 1 })
+  })
+  return grup
+})
+const nilaiAwal = (m, kunci) => m.manual?.[kunci] ?? m.rapor?.[kunci] ?? null
+const keAngka = v => {
+  if (v === null || v === undefined || String(v).trim() === '') return null
+  const n = Number(String(v).replace(',', '.'))
+  return Number.isFinite(n) ? n : NaN
+}
+
+const muatEdit = async pd => {
+  edit.value.memuat = true
+  try {
+    const { data } = await useApi(createUrl('/transkrip/nilai', { query: { peserta_didik_id: pd } }))
+    const d = data.value ?? {}
+    const isian = {}
+    ;(d.mapel ?? []).forEach(m => {
+      isian[m.mata_pelajaran_id] = {}
+      ;(d.kolom ?? []).forEach(k => {
+        const v = nilaiAwal(m, k.kunci)
+        isian[m.mata_pelajaran_id][k.kunci] = v === null ? '' : String(v)
+      })
+    })
+    edit.value = { ...edit.value, nama: d.nama ?? '', kolom: d.kolom ?? [], mapel: d.mapel ?? [], isian }
+  } finally {
+    edit.value.memuat = false
+  }
+}
+
+const bukaEdit = async item => {
+  edit.value = { tampil: true, memuat: true, menyimpan: false, pd: item.peserta_didik_id, nama: item.nama, kolom: [], mapel: [], isian: {} }
+  await muatEdit(item.peserta_didik_id)
+}
+
+const kelasSel = (m, kunci) => {
+  const v = keAngka(edit.value.isian[m.mata_pelajaran_id]?.[kunci])
+  if (Number.isNaN(v) || (v !== null && (v < 0 || v > 100))) return 'sel-salah'
+  const rapor = m.rapor?.[kunci] ?? null
+  if (v !== null && (rapor === null || Math.abs(v - rapor) >= 0.005)) return 'sel-isian'
+  if (v === null && m.diharapkan?.[kunci]) return 'sel-kosong'
+  return ''
+}
+
+const simpanEdit = async () => {
+  const kirim = []
+  for (const m of edit.value.mapel) {
+    for (const k of edit.value.kolom) {
+      const v = keAngka(edit.value.isian[m.mata_pelajaran_id]?.[k.kunci])
+      if (Number.isNaN(v) || (v !== null && (v < 0 || v > 100))) {
+        tampilkanNotif(false, { text: `Nilai ${m.nama} (Kelas ${k.kelas} Smt ${k.semester}) harus angka 0–100.` })
+        return
+      }
+      const awal = nilaiAwal(m, k.kunci)
+      if (v !== awal) kirim.push({ mata_pelajaran_id: m.mata_pelajaran_id, kunci: k.kunci, nilai: v })
+    }
+  }
+  if (!kirim.length) {
+    edit.value.tampil = false
+    return
+  }
+  edit.value.menyimpan = true
+  await $api('/transkrip/nilai', {
+    method: 'POST',
+    body: { peserta_didik_id: edit.value.pd, nilai: kirim },
+    onResponse({ response }) {
+      edit.value.menyimpan = false
+      if (response.ok) edit.value.tampil = false
+      tampilkanNotif(response.ok, response._data, 'Nilai transkrip gagal disimpan.')
+    },
+  }).catch(() => { edit.value.menyimpan = false })
+}
+
+// ── Impor Excel satu kelas: pilih kolom → unduh template (sudah berisi nilai sekarang) → isi → unggah ──
+const impor = ref({ tampil: false, kunci: null, berkas: null, memuat: false, kesalahan: [] })
+const kolomImpor = computed(() => {
+  const maks = Math.max(12, ...daftarRombel.value.map(r => Number(r.tingkat) || 0))
+  const romawi = { 10: 'X', 11: 'XI', 12: 'XII', 13: 'XIII' }
+  const hasil = []
+  for (let t = 10; t <= maks; t++) {
+    [1, 2].forEach(s => hasil.push({ value: `${t}-${s}`, title: `Kelas ${romawi[t] ?? t} Semester ${s}` }))
+  }
+  return hasil
+})
+const urlTemplate = computed(() => impor.value.kunci
+  ? `/downloads/transkrip-nilai-template/${sekolahId}/${pilih.value.rombongan_belajar_id}/${impor.value.kunci}` : null)
+const bukaImpor = () => {
+  impor.value = { tampil: true, kunci: impor.value.kunci, berkas: null, memuat: false, kesalahan: [] }
+}
+const unggahImpor = async () => {
+  const berkas = Array.isArray(impor.value.berkas) ? impor.value.berkas[0] : impor.value.berkas
+  if (!berkas) return
+  const form = new FormData()
+  form.append('rombongan_belajar_id', pilih.value.rombongan_belajar_id)
+  form.append('berkas', berkas)
+  impor.value.memuat = true
+  impor.value.kesalahan = []
+  await $api('/transkrip/impor', {
+    method: 'POST',
+    body: form,
+    onResponse({ response }) {
+      const res = response._data
+      impor.value.memuat = false
+      impor.value.kesalahan = res?.kesalahan ?? Object.values(res?.errors ?? {}).flat()
+      if (response.ok && !impor.value.kesalahan.length) impor.value.tampil = false
+      tampilkanNotif(response.ok, res, 'Impor gagal.')
+    },
+  }).catch(() => { impor.value.memuat = false })
+}
 </script>
 
 <template>
@@ -194,15 +344,20 @@ const unduhZip = async () => {
           </VExpansionPanel>
         </VExpansionPanels>
 
+        <VBtnToggle v-model="mode" mandatory color="primary" variant="outlined" density="comfortable" class="mb-4"
+          @update:model-value="gantiMode">
+          <VBtn value="semua" prepend-icon="tabler-users">Semua Kelas</VBtn>
+          <VBtn value="xii" prepend-icon="tabler-school">Khusus Kelas XII</VBtn>
+        </VBtnToggle>
         <VRow>
           <VCol cols="12" md="6">
-            <AppSelect v-model="pilih.semester_id" :items="daftarSemester" item-title="nama" item-value="semester_id"
+            <AppSelect v-model="pilih.semester_id" :items="semesterTampil" item-title="nama" item-value="semester_id"
               label="Tahun Pelajaran" placeholder="== Pilih Tahun Pelajaran ==" @update:model-value="muatRombel" />
           </VCol>
           <VCol cols="12" md="6">
-            <AppSelect v-model="pilih.rombongan_belajar_id" :items="daftarRombel" item-title="nama"
+            <AppSelect v-model="pilih.rombongan_belajar_id" :items="rombelTampil" item-title="nama"
               item-value="rombongan_belajar_id" label="Rombongan Belajar" placeholder="== Pilih Rombongan Belajar =="
-              :loading="loading.rombel" :disabled="loading.rombel || !daftarRombel.length" clearable
+              :loading="loading.rombel" :disabled="loading.rombel || !rombelTampil.length" clearable
               clear-icon="tabler-x" @update:model-value="muatSiswa" />
           </VCol>
         </VRow>
@@ -226,6 +381,9 @@ const unduhZip = async () => {
               target="_blank" :disabled="zip.jalan">
               Excel Satu Kelas
             </VBtn>
+            <VBtn color="primary" variant="tonal" prepend-icon="tabler-file-upload" :disabled="zip.jalan" @click="bukaImpor">
+              Isi Nilai via Excel
+            </VBtn>
           </div>
           <div v-if="zip.jalan" class="mt-3">
             <VProgressLinear :model-value="zip.total ? (zip.selesai / zip.total) * 100 : 0" color="primary" height="8"
@@ -239,6 +397,7 @@ const unduhZip = async () => {
           <thead>
             <tr>
               <th>Peserta Didik</th>
+              <th class="text-center">Nilai</th>
               <th class="text-center">PDF</th>
               <th class="text-center">Excel</th>
             </tr>
@@ -247,6 +406,9 @@ const unduhZip = async () => {
             <tr v-for="item in siswa" :key="item.peserta_didik_id">
               <td>
                 <ProfileSiswa :item="item" />
+              </td>
+              <td class="text-center">
+                <VBtn size="x-large" icon="tabler-edit" color="primary" variant="text" @click="bukaEdit(item)" />
               </td>
               <td class="text-center">
                 <VBtn size="x-large" icon="tabler-file-type-pdf" color="error" variant="text" :href="urlPdf(item)"
@@ -283,7 +445,151 @@ const unduhZip = async () => {
         </VCardActions>
       </VCard>
     </VDialog>
+    <VDialog v-model="edit.tampil" max-width="1200" scrollable :persistent="edit.menyimpan">
+      <VCard>
+        <VCardItem class="pb-2">
+          <VCardTitle>Edit Nilai Transkrip — {{ edit.nama }}</VCardTitle>
+          <VCardSubtitle class="text-wrap">
+            Nilai awal = nilai rapor e-Rapor. Ubah/isi sel untuk transkrip saja (nilai rapor tidak berubah).
+            Kosongkan sel = kembali memakai nilai rapor.
+          </VCardSubtitle>
+          <div class="d-flex flex-wrap gap-4 mt-2 text-caption">
+            <span><span class="contoh sel-isian" /> isian Admin (beda dari rapor)</span>
+            <span><span class="contoh sel-kosong" /> mapel dijadwalkan tapi nilai rapor kosong</span>
+          </div>
+        </VCardItem>
+        <VDivider />
+        <VCardText v-if="edit.memuat" class="text-center">
+          <VProgressCircular :size="60" indeterminate color="error" class="my-6" />
+        </VCardText>
+        <VCardText v-else-if="!edit.mapel.length" class="text-center">
+          Siswa ini belum punya mata pelajaran di rapor mana pun.
+        </VCardText>
+        <VCardText v-else class="pa-0">
+          <VTable density="compact" class="tabel-edit">
+            <thead>
+              <tr>
+                <th rowspan="2" class="text-center">No</th>
+                <th rowspan="2">Mata Pelajaran</th>
+                <th v-for="g in kelasEdit" :key="g.kelas" :colspan="g.jumlah" class="text-center">Kelas {{ g.kelas }}</th>
+              </tr>
+              <tr>
+                <th v-for="k in edit.kolom" :key="k.kunci" class="text-center">Smt {{ k.semester }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(m, i) in edit.mapel" :key="m.mata_pelajaran_id">
+                <td class="text-center">{{ i + 1 }}</td>
+                <td class="nama-mapel">
+                  {{ m.nama }}
+                  <div class="text-caption text-disabled">{{ m.kelompok }}</div>
+                </td>
+                <td v-for="k in edit.kolom" :key="k.kunci" :class="['sel', kelasSel(m, k.kunci)]"
+                  :title="m.rapor?.[k.kunci] != null ? `Nilai rapor: ${m.rapor[k.kunci]}` : 'Tidak ada nilai rapor'">
+                  <input v-model="edit.isian[m.mata_pelajaran_id][k.kunci]" class="input-nilai" inputmode="decimal"
+                    maxlength="6">
+                </td>
+              </tr>
+            </tbody>
+          </VTable>
+        </VCardText>
+        <VDivider />
+        <VCardActions>
+          <VSpacer />
+          <VBtn color="secondary" :disabled="edit.menyimpan" @click="edit.tampil = false">Batal</VBtn>
+          <VBtn color="primary" variant="elevated" :loading="edit.menyimpan" :disabled="edit.memuat || edit.menyimpan"
+            @click="simpanEdit">Simpan</VBtn>
+        </VCardActions>
+      </VCard>
+    </VDialog>
+
+    <VDialog v-model="impor.tampil" max-width="620" :persistent="impor.memuat">
+      <VCard>
+        <VCardTitle class="pt-4">Isi Nilai Transkrip via Excel — {{ namaRombel }}</VCardTitle>
+        <VCardText>
+          <ol class="ms-4 mb-4 text-body-2">
+            <li>Pilih kolom semester yang akan diisi (mis. Kelas XI Semester 1).</li>
+            <li>Unduh template — sudah berisi nilai yang ada sekarang.</li>
+            <li>Isi/ubah nilai (0–100), simpan, lalu unggah kembali di sini.</li>
+          </ol>
+          <AppSelect v-model="impor.kunci" :items="kolomImpor" label="Kolom Semester" placeholder="== Pilih Kolom ==" />
+          <VBtn class="mt-3" color="success" variant="tonal" prepend-icon="tabler-download" :href="urlTemplate"
+            target="_blank" :disabled="!urlTemplate">
+            Unduh Template
+          </VBtn>
+          <VFileInput v-model="impor.berkas" class="mt-5" label="Berkas template yang sudah diisi (.xlsx)"
+            accept=".xlsx,.xls" prepend-icon="tabler-file-spreadsheet" show-size />
+          <div v-if="impor.kesalahan.length" class="mt-3 text-error text-body-2">
+            Ada {{ impor.kesalahan.length }} sel yang tidak disimpan:
+            <ul class="ms-4 mt-1">
+              <li v-for="(k, i) in impor.kesalahan" :key="i">{{ k }}</li>
+            </ul>
+          </div>
+        </VCardText>
+        <VCardActions>
+          <VSpacer />
+          <VBtn color="secondary" :disabled="impor.memuat" @click="impor.tampil = false">Tutup</VBtn>
+          <VBtn color="primary" variant="elevated" :loading="impor.memuat" :disabled="!impor.berkas || impor.memuat"
+            @click="unggahImpor">Impor</VBtn>
+        </VCardActions>
+      </VCard>
+    </VDialog>
+
     <AlertDialog v-model:isDialogVisible="isAlertDialogVisible" :confirm-color="notif.color"
       :confirm-title="notif.title" :confirm-msg="notif.text" @confirm="isAlertDialogVisible = false" />
   </section>
 </template>
+
+<style scoped>
+.tabel-edit th,
+.tabel-edit td {
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+.tabel-edit .nama-mapel {
+  min-width: 220px;
+}
+
+.tabel-edit .sel {
+  padding: 2px !important;
+  min-width: 64px;
+}
+
+.input-nilai {
+  width: 100%;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: center;
+  outline: none;
+}
+
+.input-nilai:focus {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  border-radius: 4px;
+}
+
+.sel-isian {
+  background: rgba(var(--v-theme-primary), 0.14);
+  font-weight: 600;
+}
+
+.sel-kosong {
+  background: rgba(var(--v-theme-warning), 0.18);
+}
+
+.sel-salah {
+  background: rgba(var(--v-theme-error), 0.25);
+}
+
+.contoh {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  vertical-align: middle;
+  margin-inline-end: 4px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+</style>
