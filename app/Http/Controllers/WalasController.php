@@ -446,6 +446,7 @@ class WalasController extends Controller
         $data = [
             'merdeka' => ($rombel) ? merdeka($rombel->kurikulum->nama_kurikulum) : FALSE,
             'data_siswa' => $data_siswa,
+            'nama_rombel' => $rombel?->nama, // nama berkas ZIP "Unduh semua"
             'rapor_pts' => config('erapor.rapor_pts'),
             'is_ppa' => is_ppa($rombel->semester_id),
             'is_new_ppa' => is_new_ppa($rombel->semester_id),
