@@ -144,6 +144,38 @@ const confirmGenerate = async (val) => {
     window.open(`/downloads/pengguna/${val}/${$user.sekolah_id}/${$semester.semester_id}`, `_blank`);
   }
 }
+// Satu password default untuk semua akun PTK (guru/TU) — akun admin yang sedang login tidak ikut diubah.
+const dialogPasswordPtk = ref(false)
+const passwordPtk = ref('')
+const lihatPasswordPtk = ref(false)
+const loadingPasswordPtk = ref(false)
+const bukaPasswordPtk = () => {
+  passwordPtk.value = ''
+  lihatPasswordPtk.value = true
+  dialogPasswordPtk.value = true
+}
+const simpanPasswordPtk = async () => {
+  if (!passwordPtk.value || loadingPasswordPtk.value) return
+  loadingPasswordPtk.value = true
+  await $api('/setting/password-ptk', {
+    method: 'POST',
+    body: {
+      password: passwordPtk.value,
+      semester_id: $semester.semester_id,
+    },
+    onResponse({ response }) {
+      const res = response._data
+      loadingPasswordPtk.value = false
+      dialogPasswordPtk.value = false
+      notif.value = {
+        color: res?.color ?? 'error',
+        title: res?.title ?? 'Gagal!',
+        text: res?.text ?? 'Password default gagal diterapkan.',
+      }
+      isAlertDialogVisible.value = true
+    },
+  }).catch(() => { loadingPasswordPtk.value = false })
+}
 const loadings = ref([])
 const isDialogVisible = ref(false)
 const isConfirmDialogVisible = ref(false)
@@ -375,6 +407,9 @@ const masukSebagai = async () => {
           <VBtn prepend-icon="tabler-bolt" @click="generateUser('new')">
             Atur Ulang
           </VBtn>
+          <VBtn prepend-icon="tabler-key" color="warning" @click="bukaPasswordPtk">
+            Password Default PTK
+          </VBtn>
         </div>
       </VCardText>
 
@@ -531,6 +566,33 @@ const masukSebagai = async () => {
         <VCardText class="d-flex align-center justify-center gap-2">
           <VBtn variant="elevated" color="primary" @click="masukSebagai">Masuk</VBtn>
           <VBtn color="secondary" variant="tonal" @click="dialogMasuk = false">Batal</VBtn>
+        </VCardText>
+      </VCard>
+    </VDialog>
+    <VDialog max-width="500" v-model="dialogPasswordPtk" :persistent="loadingPasswordPtk">
+      <VCard class="px-6 py-4">
+        <VCardItem class="pb-2">
+          <VCardTitle>Password Default PTK</VCardTitle>
+        </VCardItem>
+        <VCardText>
+          <p class="mb-4">
+            Password ini akan diterapkan ke <strong>semua akun PTK</strong> (guru &amp; TU) tahun pelajaran
+            {{ $semester.nama }}. Password lama mereka diganti, termasuk yang sudah diubah sendiri (Custom).
+            Akun Anda sendiri tidak ikut diubah.
+          </p>
+          <AppTextField v-model="passwordPtk" label="Password Default" placeholder="Minimal 6 karakter, tanpa spasi"
+            autofocus :type="lihatPasswordPtk ? 'text' : 'password'"
+            :append-inner-icon="lihatPasswordPtk ? 'tabler-eye-off' : 'tabler-eye'"
+            @click:append-inner="lihatPasswordPtk = !lihatPasswordPtk" @keyup.enter="simpanPasswordPtk" />
+        </VCardText>
+        <VCardText class="d-flex justify-end gap-2">
+          <VBtn color="secondary" variant="tonal" :disabled="loadingPasswordPtk" @click="dialogPasswordPtk = false">
+            Batal
+          </VBtn>
+          <VBtn color="warning" :loading="loadingPasswordPtk"
+            :disabled="loadingPasswordPtk || passwordPtk.length < 6 || /\s/.test(passwordPtk)" @click="simpanPasswordPtk">
+            Simpan &amp; Terapkan
+          </VBtn>
         </VCardText>
       </VCard>
     </VDialog>

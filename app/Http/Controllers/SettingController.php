@@ -476,6 +476,59 @@ class SettingController extends Controller
         ]);
         return response()->json(app(AuthController::class)->loggedUser($target));
     }
+    /**
+     * Satu password default untuk SEMUA akun PTK (guru/TU periode aktif, guru_id terisi) di sekolah admin.
+     * password, password_dapo & default_password diisi sama → kolom Password di /pengaturan/pengguna menampilkannya.
+     * Akun admin yang sedang memakai halaman ini tidak ikut diubah. Hash dibuat sekali lalu satu UPDATE.
+     */
+    public function password_ptk(){
+        $semester = Semester::find(request()->semester_id);
+        $admin = request()->user();
+        if(!$semester || !$admin->hasRole('admin', $semester->nama)){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Hanya Administrator yang boleh mengubah password PTK.',
+            ], 403);
+        }
+        $validasi = validator(request()->all(), [
+            'password' => ['required', 'string', 'min:6', 'max:50', 'regex:/^\S+$/'],
+        ], [
+            'password.required' => 'Password default wajib diisi.',
+            'password.min' => 'Password default minimal 6 karakter.',
+            'password.max' => 'Password default maksimal 50 karakter.',
+            'password.regex' => 'Password default tidak boleh mengandung spasi.',
+        ]);
+        if($validasi->fails()){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => $validasi->errors()->first(),
+            ], 422);
+        }
+        $password = request()->password;
+        $jumlah = User::where('sekolah_id', $admin->sekolah_id)
+            ->whereNotNull('guru_id')
+            ->where('user_id', '<>', $admin->user_id)
+            ->whereHasRole(['guru', 'tu'], $semester->nama)
+            ->update([
+                'password' => bcrypt($password),
+                'password_dapo' => md5($password),
+                'default_password' => $password,
+            ]);
+        Log::info('Password default PTK diterapkan', [
+            'admin' => $admin->email,
+            'jumlah' => $jumlah,
+            'ip' => request()->ip(),
+        ]);
+        return response()->json([
+            'color' => $jumlah ? 'success' : 'warning',
+            'title' => $jumlah ? 'Berhasil!' : 'Tidak ada perubahan',
+            'text' => $jumlah
+                ? "Password default diterapkan ke {$jumlah} akun PTK."
+                : 'Tidak ada akun PTK di periode ini.',
+        ]);
+    }
     public function detil_user(){
         $team = Team::where('name', request()->periode_aktif)->first();
         $user = User::with(['roles'])->find(request()->user_id);
