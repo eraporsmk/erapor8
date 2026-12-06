@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Http\Request;
@@ -392,31 +394,53 @@ class SettingController extends Controller
     public function reset_setting(){
         Setting::where('key', request()->data)->delete();
     }
+    /**
+     * Daftar pengguna /pengaturan/pengguna.
+     * Dulu filter sekolah+peran (subquery peran ber-team) diulang 5× di pencarian dengan OR tak dikelompokkan
+     * (filter Jenis Pengguna pun hanya berlaku pada cabang email), dan cocok-tidaknya password bawaan dihitung
+     * dengan bcrypt DI BROWSER per baris tiap render → halaman macet saat mengetik. Kini filter dipasang sekali,
+     * pencarian dikelompokkan, dan status password bawaan dihitung di server (di-cache per hash) tanpa
+     * mengirim hash password ke browser.
+     */
     public function users(){
-        $team = Team::where('name', request()->periode_aktif)->first();
-        $where = function($query){
-            $query->whereHasRole(['guru', 'siswa', 'tu'], request()->periode_aktif);
-            $query->where('sekolah_id', request()->sekolah_id);
-        };
+        $periode = request()->periode_aktif;
+        $team = Team::where('name', $periode)->first();
+        $cari = trim((string) request()->q);
+        $peran = request()->role_id;
+        $urut = in_array(request()->sortby, ['name', 'email', 'nuptk', 'nisn'], true) ? request()->sortby : 'name';
+        $arah = strtolower((string) request()->sortbydesc) === 'desc' ? 'desc' : 'asc';
         $data = User::with(['roles' => function($query) use ($team){
-            $query->wherePivot('team_id', $team->id);
-        }])->where($where)->orderBy(request()->sortby, request()->sortbydesc)
-        ->when(request()->q, function($query) use ($where){
-            $query->where($where);
-            $query->where('name', 'ILIKE', '%' . request()->q . '%');
-            $query->orWhere('nuptk', 'ILIKE', '%' . request()->q . '%');
-            $query->where($where);
-            $query->orWhere('nisn', 'ILIKE', '%' . request()->q . '%');
-            $query->where($where);
-            $query->orWhere('email', 'ILIKE', '%' . request()->q . '%');
-            $query->where($where);
-        })->when(request()->role_id, function($query) {
-            if(request()->role_id !== 'all'){
-                $query->whereHasRole(request()->role_id, request()->periode_aktif);
-            }
-        })->paginate(request()->per_page);
+            $query->wherePivot('team_id', $team?->id);
+        }])->where('sekolah_id', request()->sekolah_id)
+        ->whereHasRole(['guru', 'siswa', 'tu'], $periode)
+        ->when($peran && $peran !== 'all', fn ($query) => $query->whereHasRole($peran, $periode))
+        ->when($cari !== '', function($query) use ($cari){
+            $pola = '%' . $cari . '%';
+            $query->where(fn ($q) => $q->where('name', 'ILIKE', $pola)->orWhere('nuptk', 'ILIKE', $pola)
+                ->orWhere('nisn', 'ILIKE', $pola)->orWhere('email', 'ILIKE', $pola));
+        })->orderBy($urut, $arah)->paginate(request()->per_page);
+        $data->getCollection()->each(function ($user) {
+            $user->password_bawaan = $this->passwordBawaan($user->password, $user->default_password);
+            $user->makeHidden('password');
+        });
         $roles = Role::whereNotIn('id', [1,2,6])->get();
         return response()->json(['status' => 'success', 'data' => $data, 'roles' => $roles]);
+    }
+    /**
+     * Apakah password pengguna masih password bawaan (default_password). bcrypt sengaja lambat (±50 ms),
+     * jadi hasilnya di-cache per pasangan hash+bawaan — ganti password = hash baru = kunci cache baru.
+     */
+    private function passwordBawaan(?string $hash, ?string $bawaan): bool {
+        if (!$hash || !$bawaan) {
+            return false;
+        }
+        return Cache::remember('pengguna:password-bawaan:' . sha1($hash . '|' . $bawaan), now()->addDays(30), function () use ($hash, $bawaan) {
+            try {
+                return Hash::check($bawaan, $hash);
+            } catch (\Throwable $e) {
+                return false;
+            }
+        });
     }
     /**
      * Admin masuk sebagai guru (dari /pengaturan/pengguna) tanpa tahu password guru.
@@ -460,6 +484,8 @@ class SettingController extends Controller
         if($user->guru_id){
             $roles = Role::select('id as value', 'display_name as text')->whereIn('name', ['waka', 'kaprog', 'internal'])->orderBy('id')->get();
         }
+        $user->password_bawaan = $this->passwordBawaan($user->password, $user->default_password);
+        $user->makeHidden('password');
         $collection = collect($user_roles);
         $sorted = $collection->sortBy('name', SORT_NATURAL);
         $data = [

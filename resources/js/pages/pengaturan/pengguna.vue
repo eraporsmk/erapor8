@@ -1,5 +1,4 @@
 <script setup>
-import bcrypt from "bcryptjs";
 definePage({
   meta: {
     action: 'read',
@@ -53,24 +52,30 @@ const loadingTable = ref(false)
 onMounted(async () => {
   await fetchData();
 });
-watch(options, async () => {
-  await fetchData();
-}, { deep: true });
+// Dulu watch(options, {deep}) → fetch tiap ketikan + fetch ganda saat page direset. Kini pencarian ditunda
+// 400 ms; ganti cari/jenis pengguna kembali ke halaman 1 dengan SATU permintaan.
+const keHalamanPertama = () => {
+  if (options.value.page !== 1) options.value.page = 1 // watcher halaman yang memuat ulang
+  else fetchData()
+}
+let tundaCari = null
+watch(() => options.value.searchQuery, () => {
+  clearTimeout(tundaCari)
+  tundaCari = setTimeout(keHalamanPertama, 400)
+})
+watch(() => options.value.selectedRole, keHalamanPertama)
 watch(
-  () => options.value.searchQuery,
-  () => {
-    options.value.page = 1
-  }
+  () => [options.value.page, options.value.itemsPerPage, options.value.sortby, options.value.sortbydesc],
+  () => fetchData()
 )
 const updateSortBy = (val) => {
   options.value.sortby = val[0]?.key
   options.value.sortbydesc = val[0]?.order
 }
+let nomorPermintaan = 0
 const fetchData = async () => {
+  const nomor = ++nomorPermintaan // jawaban permintaan lama (ketikan sebelumnya) diabaikan
   loadingTable.value = true;
-  users.value = []
-  totalUsers.value = []
-  roles.value = []
   try {
     const response = await useApi(createUrl('/setting/users', {
       query: {
@@ -84,6 +89,7 @@ const fetchData = async () => {
         sortbydesc: options.value.sortbydesc,
       },
     }));
+    if (nomor !== nomorPermintaan) return
     let getData = response.data
     users.value = getData.value.data.data
     totalUsers.value = getData.value.data.total
@@ -91,19 +97,13 @@ const fetchData = async () => {
   } catch (error) {
     console.error(error);
   } finally {
-    loadingTable.value = false;
+    if (nomor === nomorPermintaan) loadingTable.value = false;
   }
 }
 const selectedRoles = ref([])
 const allRoles = (roles) => {
   var names = roles.map((a) => a.display_name);
   return names.join(", ")
-}
-const cekPass = (pass, defaultPassword) => {
-  if (defaultPassword) {
-    return bcrypt.compareSync(defaultPassword, pass)
-  }
-  return false
 }
 const loading = ref(false)
 const generateUserDialog = ref(false)
@@ -153,7 +153,7 @@ const dialogBody = ref({
   userId: null,
   nama: null,
   email: null,
-  password: null,
+  passwordBawaan: false,
   defaultPassword: null,
   lastLogin: null,
 })
@@ -174,7 +174,7 @@ const detilUser = async (user_id) => {
       dialogBody.value.userId = getData.user.user_id
       dialogBody.value.nama = getData.user.name
       dialogBody.value.email = getData.user.email
-      dialogBody.value.password = getData.user.password
+      dialogBody.value.passwordBawaan = getData.user.password_bawaan
       dialogBody.value.defaultPassword = getData.user.default_password
       dialogBody.value.lastLogin = getData.user.login_terakhir
       availableRoles.value = getData.roles
@@ -401,7 +401,7 @@ const masukSebagai = async () => {
           {{ allRoles(item.roles) }}
         </template>
         <template #item.password="{ item }">
-          <template v-if="cekPass(item.password, item.default_password)">
+          <template v-if="item.password_bawaan">
             {{ item.default_password }}
           </template>
           <template v-else>
@@ -451,7 +451,7 @@ const masukSebagai = async () => {
             <tr>
               <td>Password</td>
               <td>
-                <template v-if="cekPass(dialogBody.password, dialogBody.defaultPassword)">
+                <template v-if="dialogBody.passwordBawaan">
                   {{ dialogBody.defaultPassword }}
                 </template>
                 <template v-else>
@@ -501,7 +501,7 @@ const masukSebagai = async () => {
         </template>
         <VDivider />
         <VCardText class="d-flex justify-end flex-wrap gap-3">
-          <VBtn color="error" @click="resetPassword" v-if="!cekPass(dialogBody.password, dialogBody.defaultPassword)">
+          <VBtn color="error" @click="resetPassword" v-if="!dialogBody.passwordBawaan">
             Reset Password
           </VBtn>
           <VSpacer />
