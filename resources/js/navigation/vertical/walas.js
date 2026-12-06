@@ -84,9 +84,24 @@ export default [
   {
     // Admin saja: transkrip Kelas X–XII (siswa aktif & alumni)
     title: 'Transkrip Nilai',
-    to: 'transkrip-nilai',
     icon: { icon: 'tabler-certificate' },
     action: 'read',
     subject: 'Administrator',
+    children: [
+      {
+        title: 'Semua Kelas',
+        to: 'transkrip-nilai',
+        icon: { icon: 'tabler-hand-finger-right' },
+        action: 'read',
+        subject: 'Administrator',
+      },
+      {
+        title: 'Kelas XII',
+        to: 'transkrip-nilai-kelas-xii',
+        icon: { icon: 'tabler-hand-finger-right' },
+        action: 'read',
+        subject: 'Administrator',
+      },
+    ],
   },
 ]
