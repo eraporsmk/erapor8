@@ -16,6 +16,7 @@ use App\Http\Controllers\ProjekController;
 use App\Http\Controllers\WalasController;
 use App\Http\Controllers\PklController;
 use App\Http\Controllers\MonitoringController;
+use App\Http\Controllers\TranskripController;
 
 Route::group(['prefix' => 'auth'], function () {
     Route::get('semester', [AuthController::class, 'semester']);
@@ -172,6 +173,12 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::get('/', [PklController::class, 'index']);
         Route::post('/get-data', [PklController::class, 'get_data']);
         Route::post('/save', [PklController::class, 'save']);
+    });
+    Route::group(['prefix' => 'transkrip'], function () {
+        Route::get('/', [TranskripController::class, 'index']);
+        Route::get('/rombel', [TranskripController::class, 'rombel']);
+        Route::get('/siswa', [TranskripController::class, 'siswa']);
+        Route::post('/setelan', [TranskripController::class, 'simpan_setelan']);
     });
     Route::group(['prefix' => 'monitoring'], function () {
         Route::get('/', [MonitoringController::class, 'index']);
