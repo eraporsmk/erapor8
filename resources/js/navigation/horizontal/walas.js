@@ -82,6 +82,14 @@ export default [
     ]
   },
   {
+    // Admin saja: Cetak Rapor kelas mana pun (isi sama dengan Wali Kelas → Cetak Rapor, termasuk ZIP)
+    title: 'Cetak Rapor Kelas',
+    to: 'cetak-rapor-kelas',
+    icon: { icon: 'tabler-printer' },
+    action: 'read',
+    subject: 'Administrator',
+  },
+  {
     // Admin saja: transkrip Kelas X–XII (siswa aktif & alumni)
     title: 'Transkrip Nilai',
     icon: { icon: 'tabler-certificate' },
