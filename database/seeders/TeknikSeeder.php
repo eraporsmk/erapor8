@@ -15,7 +15,6 @@ class TeknikSeeder extends Seeder
      */
     public function run()
     {
-		DB::table('teknik_penilaian')->truncate();
         $insert_teknik = array(
 				array(
 					'kompetensi_id'	=> 1,
@@ -49,7 +48,16 @@ class TeknikSeeder extends Seeder
 				),
 			);
 			foreach($insert_teknik as $teknik){
-				TeknikPenilaian::create($teknik);
+				TeknikPenilaian::updateOrCreate(
+					[
+						'kompetensi_id' => $teknik['kompetensi_id'],
+						'nama' => $teknik['nama'],
+					],
+					[
+						'last_sync' => $teknik['last_sync'],
+					]
+				);
 			}
+			TeknikPenilaian::ensureSumatifDefaults();
     }
 }

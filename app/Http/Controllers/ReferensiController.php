@@ -464,6 +464,10 @@ class ReferensiController extends Controller
         }
         if(request()->data == 'teknik'){
             $data = TeknikPenilaian::where('kompetensi_id', 4)->get();
+            if($data->isEmpty()){
+                TeknikPenilaian::ensureSumatifDefaults();
+                $data = TeknikPenilaian::where('kompetensi_id', 4)->get();
+            }
         }
         if(request()->data == 'siswa'){
             $siswa = PesertaDidik::withWhereHas('anggota_rombel', function($query){
