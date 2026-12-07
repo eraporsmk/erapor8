@@ -1,6 +1,7 @@
 <?php
 set_time_limit(0);
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Str;
 use App\Models\Semester;
@@ -671,7 +672,7 @@ function insert_rombel($data){
     } else {
         $soft_delete = ($data->soft_delete) ? now() : NULL;
     }
-    RombonganBelajar::withTrashed()->updateOrCreate(
+    $rombel = RombonganBelajar::withTrashed()->updateOrCreate(
         [
             'rombongan_belajar_id' => $data->rombongan_belajar_id,
         ],
@@ -691,6 +692,42 @@ function insert_rombel($data){
             'deleted_at' => NULL,
         ]
     );
+    hapus_rombel_ganda($rombel);
+}
+/**
+ * Rombel GANDA dari sinkron Dapodik: bila rombel dihapus lalu dibuat ulang di Dapodik, ID-nya baru, sehingga
+ * sinkron menambah baris baru dan baris lama (ID yang sudah tidak ada di Dapodik) tetap tampil — mis.
+ * "XII AK BAHASA ASING" dua kali di Matpel Pilihan. Setiap rombel reguler (1) / matpel pilihan (16) yang
+ * diterima dari Dapodik menyingkirkan (soft delete, bisa dipulihkan) rombel lain bernama sama pada sekolah,
+ * semester, jenis & tingkat yang sama — HANYA yang tidak ikut diperbarui sinkron 10 menit terakhir, supaya
+ * dua rombel yang sama-sama masih dikirim Dapodik tidak saling menghapus.
+ *
+ * @return int jumlah rombel ganda yang disingkirkan
+ */
+function hapus_rombel_ganda($rombel){
+    if(!$rombel || !in_array((int) $rombel->jenis_rombel, [1, 16], true)){
+        return 0;
+    }
+    $ganda = RombonganBelajar::where('sekolah_id', $rombel->sekolah_id)
+        ->where('semester_id', $rombel->semester_id)
+        ->where('jenis_rombel', $rombel->jenis_rombel)
+        ->where('tingkat', $rombel->tingkat)
+        ->whereRaw('lower(trim(nama)) = ?', [mb_strtolower(trim($rombel->nama))])
+        ->where('rombongan_belajar_id', '<>', $rombel->rombongan_belajar_id)
+        ->where(function($query){
+            $query->whereNull('updated_at')->orWhere('updated_at', '<', Carbon::now()->subMinutes(10));
+        })
+        ->get();
+    foreach($ganda as $lama){
+        $lama->delete();
+        Log::info('Sinkron Dapodik: rombel ganda disingkirkan', [
+            'nama' => $lama->nama,
+            'semester_id' => $lama->semester_id,
+            'rombel_lama' => $lama->rombongan_belajar_id,
+            'rombel_baru' => $rombel->rombongan_belajar_id,
+        ]);
+    }
+    return $ganda->count();
 }
 function simpan_rombel($data){
     $data = array_to_object($data);
