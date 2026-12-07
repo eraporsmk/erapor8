@@ -11,6 +11,10 @@ use App\Models\AnggotaRombel;
 use App\Models\Kelompok;
 use App\Models\Ptk;
 use App\Models\AnggotaAktPd;
+use App\Models\NilaiAkhir;
+use App\Models\NilaiSumatif;
+use App\Models\Semester;
+use Illuminate\Support\Facades\Log;
 
 class RombelController extends Controller
 {
@@ -109,6 +113,64 @@ class RombelController extends Controller
             'guru_pengajar_id' => NULL,
             'kelompok_id' => NULL,
             'no_urut' => NULL
+        ]);
+    }
+    /**
+     * Hapus rombel MATPEL PILIHAN (jenis_rombel 16) — mis. rombel ganda karena dibuat ulang di Dapodik.
+     * Hanya Administrator periode aktif, rombel sekolahnya sendiri, dan DITOLAK bila sudah ada nilai
+     * (nilai akhir / sumatif) supaya nilai guru tidak ikut hilang. Soft delete: bila rombel masih ada di
+     * Dapodik, sinkron berikutnya memunculkannya lagi.
+     */
+    public function hapus(){
+        $semester = Semester::find(request()->semester_id);
+        $admin = request()->user();
+        if(!$semester || !$admin->hasRole('admin', $semester->nama)){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Hanya Administrator yang boleh menghapus rombel.',
+            ], 403);
+        }
+        $rombel = RombonganBelajar::where('rombongan_belajar_id', request()->rombongan_belajar_id)
+            ->where('sekolah_id', $admin->sekolah_id)
+            ->first();
+        if(!$rombel){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Rombel tidak ditemukan.',
+            ], 404);
+        }
+        if((int) $rombel->jenis_rombel !== 16){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Hanya rombel Matpel Pilihan yang bisa dihapus dari sini.',
+            ], 422);
+        }
+        $pembelajaranId = Pembelajaran::where('rombongan_belajar_id', $rombel->rombongan_belajar_id)->pluck('pembelajaran_id');
+        $adaNilai = $pembelajaranId->isNotEmpty() && (
+            NilaiAkhir::whereIn('pembelajaran_id', $pembelajaranId)->exists()
+            || NilaiSumatif::whereIn('pembelajaran_id', $pembelajaranId)->exists()
+        );
+        if($adaNilai){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Rombel '.$rombel->nama.' sudah memiliki nilai, tidak bisa dihapus.',
+            ], 422);
+        }
+        $rombel->delete();
+        Log::info('Rombel matpel pilihan dihapus', [
+            'admin' => $admin->email,
+            'rombel' => $rombel->rombongan_belajar_id,
+            'nama' => $rombel->nama,
+            'semester_id' => $rombel->semester_id,
+        ]);
+        return response()->json([
+            'color' => 'success',
+            'title' => 'Berhasil!',
+            'text' => 'Rombel '.$rombel->nama.' berhasil dihapus.',
         ]);
     }
     public function anggota_rombel(){

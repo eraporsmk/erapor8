@@ -96,6 +96,7 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
             Route::post('/hapus-pembelajaran', [RombelController::class, 'hapus_pembelajaran']);
             Route::post('/anggota-rombel', [RombelController::class, 'anggota_rombel']);
             Route::post('/hapus-anggota-rombel', [RombelController::class, 'hapus_anggota_rombel']);
+            Route::post('/hapus', [RombelController::class, 'hapus']);
         });
         Route::group(['prefix' => 'pd'], function () {
             Route::get('/', [PdController::class, 'index']);
