@@ -20,6 +20,11 @@ const props = defineProps({
     type: Number,
     default: 1,
   },
+  // Anggota lintas kelas (Ekstrakurikuler, Prakerin) → kolom Rombel Asal walau jenisRombel tidak dikirim.
+  rombelAsal: {
+    type: Boolean,
+    default: false,
+  },
 })
 const updateModelValue = val => {
   emit('update:isDialogVisible', val)
@@ -30,8 +35,8 @@ const emit = defineEmits([
   'refresh',
   'close'
 ])
-// Rombel non-reguler (Matpel Pilihan) berisi siswa dari banyak kelas → tampilkan kelas asalnya.
-const isReguler = computed(() => props.jenisRombel === 1)
+// Kolom Rombel = rombel reguler siswa (TTL tidak ditampilkan). Non-reguler (Matpel Pilihan, Ekskul, Prakerin) berjudul "Rombel Asal".
+const isReguler = computed(() => !props.rombelAsal && props.jenisRombel === 1)
 const isConfirmDialogVisible = ref(false)
 const isNotifVisible = ref(false)
 const notif = ref({
@@ -56,6 +61,9 @@ watch(() => props.listData, () => {
 const pertanyaan = computed(() => Array.isArray(anggotaRombelId.value)
   ? `Keluarkan ${anggotaRombelId.value.length} siswa terpilih dari rombel ini?`
   : 'Apakah Anda yakin?')
+const penjelasanKeluar = computed(() => deleteData.value === 'prakerin'
+  ? 'Siswa dikeluarkan dari aktivitas prakerin ini saja (rombel reguler-nya tetap).'
+  : 'Siswa hanya dikeluarkan dari rombel ini (rombel reguler-nya tetap). Nilai di rombel ini ikut tidak tampil.')
 const hapus = async (anggota_rombel_id, data) => {
   anggotaRombelId.value = anggota_rombel_id
   deleteData.value = data
@@ -137,8 +145,7 @@ const confirmClose = async () => {
             <th>Nama</th>
             <th class="text-center">NISN</th>
             <th class="text-center">L/P</th>
-            <th v-if="isReguler">Tempat, Tanggal Lahir</th>
-            <th v-else>Rombel Asal</th>
+            <th>{{ isReguler ? 'Rombel' : 'Rombel Asal' }}</th>
             <th>Agama</th>
             <th class="text-center">Keluarkan</th>
           </tr>
@@ -161,8 +168,7 @@ const confirmClose = async () => {
               <td>{{ item.nama }}</td>
               <td class="text-center">{{ item.nisn }}</td>
               <td class="text-center">{{ item.jenis_kelamin }}</td>
-              <td v-if="isReguler">{{ item.tempat_tanggal_lahir }}</td>
-              <td v-else>{{ item.kelas?.nama ?? '-' }}</td>
+              <td>{{ item.kelas?.nama ?? '-' }}</td>
               <td>{{ item.agama?.nama }}</td>
               <td class="text-center">
                 <template v-if="item.anggota_akt_pd">
@@ -189,7 +195,7 @@ const confirmClose = async () => {
   </VDialog>
   <ConfirmDialog v-model:isDialogVisible="isConfirmDialogVisible" v-model:isNotifVisible="isNotifVisible"
     :confirmation-question="pertanyaan"
-    confirmation-text="Siswa hanya dikeluarkan dari rombel ini (rombel reguler-nya tetap). Nilai di rombel ini ikut tidak tampil."
+    :confirmation-text="penjelasanKeluar"
     :confirm-color="notif.color" :confirm-title="notif.title" :confirm-msg="notif.text" @confirm="confirmDialog"
     @close="confirmClose" />
 </template>

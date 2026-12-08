@@ -120,7 +120,9 @@ class ReferensiController extends Controller
                 $query->where('jenis_rombel', 1);
                 $query->where('rombongan_belajar.semester_id', request()->semester_id);
             }
-        ])->orderByRaw('LOWER(nama) ASC')->get();
+        ])->orderByRaw('LOWER(nama) ASC')->get()->sort(function($a, $b){
+            return strnatcasecmp($a->kelas?->nama ?? '~', $b->kelas?->nama ?? '~') ?: strnatcasecmp($a->nama, $b->nama);
+        })->values();
         return response()->json($data);
     }
     private function kondisiPembelajaranPenilaian(){

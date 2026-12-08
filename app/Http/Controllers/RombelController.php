@@ -183,7 +183,8 @@ class RombelController extends Controller
         $rombel = RombonganBelajar::find(request()->rombongan_belajar_id);
         $data = PesertaDidik::with(['agama'])->withWhereHas('anggota_rombel', function($query){
             $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
-        })->when($rombel && (int) $rombel->jenis_rombel !== 1, function($query) use ($rombel){
+        })->when($rombel, function($query) use ($rombel){
+            // Kolom Rombel di dialog anggota (semua jenis rombel): rombel reguler siswa di semester yang sama.
             $query->with(['kelas' => function($query) use ($rombel){
                 $query->where('rombongan_belajar.semester_id', $rombel->semester_id);
                 $query->where('rombongan_belajar.jenis_rombel', 1);
