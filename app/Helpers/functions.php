@@ -300,6 +300,11 @@ function filter_agama_siswa($pembelajaran_id, $rombongan_belajar_id){
         $agama_id[$agama->agama_id] = $nama_agama;
     }
     $get_mapel = Pembelajaran::with('mata_pelajaran')->find($pembelajaran_id);
+    // Mapel tidak ditemukan → NULL (tanpa saring agama). Dulu mengembalikan SELURUH daftar agama → where agama_id =
+    // "Islam" → SQL error 500 di halaman Nilai Akhir.
+    if(!$get_mapel || !$get_mapel->mata_pelajaran){
+        return NULL;
+    }
     if($get_mapel){
         $nama_mapel = str_replace('Pendidikan Agama', '', $get_mapel->mata_pelajaran->nama);
         $nama_mapel = str_replace('KongHuChu', 'Konghuchu', $nama_mapel);
@@ -310,7 +315,7 @@ function filter_agama_siswa($pembelajaran_id, $rombongan_belajar_id){
         $nama_mapel = trim($nama_mapel);
         $agama_id = array_search($nama_mapel, $agama_id);
     }
-    return $agama_id;
+    return $agama_id ?: NULL;
 }
 function keterangan_ukk($n, $lang = 'ID')
 {
