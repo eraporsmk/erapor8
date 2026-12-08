@@ -56,6 +56,7 @@ const notify = () => {
 const loadingButton = ref(false)
 const googleOAuthEnabled = ref(false)
 const loadingGoogle = ref(false)
+const oauthError = ref('')
 
 const applyAuthSession = async (res) => {
   const { accessToken, userData, sekolah, semester, userAbility, roles } = res;
@@ -135,7 +136,8 @@ const bgLogin = ref()
 onMounted(async () => {
   await fetchData();
   if (route.query.oauth_error) {
-    toast.error(String(route.query.oauth_error), {
+    oauthError.value = String(route.query.oauth_error);
+    toast.error(oauthError.value, {
       autoClose: 6000,
       position: toast.POSITION.TOP_RIGHT,
     });
@@ -197,6 +199,9 @@ const fetchData = async () => {
           <p class="mb-0">Silahkan login untuk dapat mengakses Aplikasi</p>
         </VCardText>
         <VCardText>
+          <VAlert v-if="oauthError" type="error" variant="tonal" closable class="mb-4" @click:close="oauthError = ''">
+            {{ oauthError }}
+          </VAlert>
           <VForm ref="refVForm" @submit.prevent="onSubmit">
             <VRow>
               <!-- email -->
@@ -230,7 +235,7 @@ const fetchData = async () => {
                     <span class="mx-3 text-caption text-disabled">atau</span>
                     <VDivider />
                   </div>
-                  <VBtn block variant="outlined" color="primary" prepend-icon="tabler-brand-google"
+                  <VBtn type="button" block variant="outlined" color="primary" prepend-icon="tabler-brand-google"
                     :loading="loadingGoogle" :disabled="loadingGoogle" @click="loginWithGoogle">
                     Login dengan akun belajar.id
                   </VBtn>

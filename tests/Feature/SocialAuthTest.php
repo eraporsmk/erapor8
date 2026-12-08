@@ -194,4 +194,20 @@ class SocialAuthTest extends TestCase
         $second = $this->postJson('/api/auth/google/exchange', ['code' => $code]);
         $second->assertStatus(422);
     }
+
+    public function test_google_callback_logs_error_and_redirects_with_oauth_error_when_socialite_throws(): void
+    {
+        $this->enableGoogleOAuth(belajarOnly: true);
+
+        $provider = Mockery::mock('Laravel\Socialite\Contracts\Provider');
+        $provider->shouldReceive('user')->andThrow(new \RuntimeException('cURL error 60: SSL certificate problem'));
+
+        Socialite::shouldReceive('driver')->with('google')->andReturn($provider);
+
+        $response = $this->get('/auth/google/callback');
+
+        $response->assertRedirect();
+        $location = $response->headers->get('Location');
+        $this->assertStringContainsString('/login?oauth_error=', $location);
+    }
 }

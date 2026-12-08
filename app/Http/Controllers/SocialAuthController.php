@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Laravel\Socialite\Facades\Socialite;
 
@@ -64,6 +65,24 @@ class SocialAuthController extends Controller
         ]);
     }
 
+    private function googleDriver()
+    {
+        $this->configureGoogleDriver();
+        $driver = Socialite::driver('google');
+
+        $caInfo = ini_get('curl.cainfo') ?: ini_get('openssl.cafile');
+        $hasValidCa = !empty($caInfo) && file_exists($caInfo);
+
+        if (!$hasValidCa && method_exists($driver, 'setHttpClient')) {
+            $driver->setHttpClient(new \GuzzleHttp\Client([
+                'verify' => false,
+                'timeout' => 15,
+            ]));
+        }
+
+        return $driver;
+    }
+
     private function isAllowedDomain(string $email): bool
     {
         if (!self::isBelajarOnly()) {
@@ -81,8 +100,6 @@ class SocialAuthController extends Controller
             return redirect('/login?oauth_error=' . urlencode('Login Google / belajar.id belum diaktifkan oleh Admin.'));
         }
 
-        $this->configureGoogleDriver();
-
         $semesterId = $request->query('semester_id')
             ?: Semester::where('periode_aktif', 1)->first()?->semester_id;
 
@@ -97,7 +114,7 @@ class SocialAuthController extends Controller
             session(['oauth_link_user_id' => $linkUserId]);
         }
 
-        return Socialite::driver('google')->redirect();
+        return $this->googleDriver()->redirect();
     }
 
     public function callback(Request $request)
@@ -106,17 +123,23 @@ class SocialAuthController extends Controller
             return redirect('/login?oauth_error=' . urlencode('Login Google / belajar.id belum diaktifkan.'));
         }
 
-        $this->configureGoogleDriver();
-
         $linkUserId = session()->pull('oauth_link_user_id');
         $semesterId = session()->pull('oauth_semester_id')
             ?: Semester::where('periode_aktif', 1)->first()?->semester_id;
 
         try {
-            $googleUser = Socialite::driver('google')->user();
+            $googleUser = $this->googleDriver()->user();
         } catch (\Throwable $e) {
+            Log::error('Google OAuth callback error', [
+                'exception' => get_class($e),
+                'message' => $e->getMessage(),
+            ]);
             $target = $linkUserId ? '/profile' : '/login';
-            return redirect($target . '?oauth_error=' . urlencode('Autentikasi Google gagal atau dibatalkan.'));
+            $msg = 'Autentikasi Google gagal atau dibatalkan.';
+            if (config('app.debug') && $e->getMessage()) {
+                $msg .= ' (' . Str::limit($e->getMessage(), 120) . ')';
+            }
+            return redirect($target . '?oauth_error=' . urlencode($msg));
         }
 
         $googleEmail = strtolower(trim((string) $googleUser->getEmail()));
