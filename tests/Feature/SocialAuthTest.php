@@ -1,0 +1,197 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Sekolah;
+use App\Models\Semester;
+use App\Models\Setting;
+use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Laravel\Socialite\Facades\Socialite;
+use Laravel\Socialite\Two\User as SocialiteUser;
+use Mockery;
+use Tests\TestCase;
+
+class SocialAuthTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private function enableGoogleOAuth(bool $belajarOnly = true): void
+    {
+        Setting::updateOrCreate(
+            ['key' => 'google_oauth_enabled'],
+            ['value' => '1']
+        );
+        Setting::updateOrCreate(
+            ['key' => 'google_client_id'],
+            ['value' => 'test-client-id.apps.googleusercontent.com']
+        );
+        Setting::updateOrCreate(
+            ['key' => 'google_client_secret'],
+            ['value' => Crypt::encryptString('test-client-secret')]
+        );
+        Setting::updateOrCreate(
+            ['key' => 'google_belajar_only'],
+            ['value' => $belajarOnly ? '1' : '0']
+        );
+    }
+
+    private function mockSocialiteUser(string $id, string $email, string $name = 'Guru Test'): void
+    {
+        $abstractUser = Mockery::mock(SocialiteUser::class);
+        $abstractUser->shouldReceive('getId')->andReturn($id);
+        $abstractUser->shouldReceive('getEmail')->andReturn($email);
+        $abstractUser->shouldReceive('getName')->andReturn($name);
+        $abstractUser->shouldReceive('getAvatar')->andReturn(null);
+
+        $provider = Mockery::mock('Laravel\Socialite\Contracts\Provider');
+        $provider->shouldReceive('user')->andReturn($abstractUser);
+
+        Socialite::shouldReceive('driver')->with('google')->andReturn($provider);
+    }
+
+    public function test_semester_endpoint_returns_google_oauth_status(): void
+    {
+        $this->enableGoogleOAuth();
+
+        $response = $this->getJson('/api/auth/semester');
+
+        $response->assertStatus(200);
+        $response->assertJsonPath('googleOAuthEnabled', true);
+    }
+
+    public function test_google_callback_rejects_non_belajar_domain_when_strict_mode_enabled(): void
+    {
+        $this->enableGoogleOAuth(belajarOnly: true);
+        $sekolah = Sekolah::first();
+        $semester = Semester::where('periode_aktif', 1)->first();
+
+        User::create([
+            'name' => 'Guru Gmail',
+            'email' => 'guru.test@gmail.com',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+
+        $this->mockSocialiteUser('google-sub-123', 'guru.test@gmail.com');
+
+        $response = $this->withSession(['oauth_semester_id' => $semester->semester_id])
+            ->get('/auth/google/callback');
+
+        $response->assertRedirect();
+        $location = $response->headers->get('Location');
+        $this->assertStringContainsString('/login?oauth_error=', $location);
+    }
+
+    public function test_google_callback_allows_registered_gmail_when_strict_mode_disabled(): void
+    {
+        $this->enableGoogleOAuth(belajarOnly: false);
+        $sekolah = Sekolah::first();
+        $semester = Semester::where('periode_aktif', 1)->first();
+
+        $user = User::create([
+            'name' => 'Guru Gmail Allowed',
+            'email' => 'guru.allowed@gmail.com',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+
+        $this->mockSocialiteUser('google-sub-456', 'guru.allowed@gmail.com');
+
+        $response = $this->withSession(['oauth_semester_id' => $semester->semester_id])
+            ->get('/auth/google/callback');
+
+        $response->assertRedirect();
+        $location = $response->headers->get('Location');
+        $this->assertStringContainsString('/login?oauth_code=', $location);
+        $this->assertEquals('google-sub-456', $user->fresh()->google_id);
+    }
+
+    public function test_google_callback_rejects_unregistered_email(): void
+    {
+        $this->enableGoogleOAuth(belajarOnly: true);
+        $semester = Semester::where('periode_aktif', 1)->first();
+
+        $this->mockSocialiteUser('google-sub-999', 'stranger@guru.smk.belajar.id');
+
+        $response = $this->withSession(['oauth_semester_id' => $semester->semester_id])
+            ->get('/auth/google/callback');
+
+        $response->assertRedirect();
+        $location = $response->headers->get('Location');
+        $this->assertStringContainsString('/login?oauth_error=', $location);
+    }
+
+    public function test_google_callback_matches_email_belajar_and_issues_one_time_code(): void
+    {
+        $this->enableGoogleOAuth(belajarOnly: true);
+        $sekolah = Sekolah::first();
+        $semester = Semester::where('periode_aktif', 1)->first();
+
+        $user = User::create([
+            'name' => 'Guru Belajar',
+            'email' => 'dapodik.guru@gmail.com',
+            'email_belajar' => 'guru.smk@guru.smk.belajar.id',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+
+        $this->mockSocialiteUser('google-sub-789', 'guru.smk@guru.smk.belajar.id');
+
+        $response = $this->withSession(['oauth_semester_id' => $semester->semester_id])
+            ->get('/auth/google/callback');
+
+        $response->assertRedirect();
+        $location = $response->headers->get('Location');
+        $this->assertStringContainsString('/login?oauth_code=', $location);
+
+        parse_str(parse_url($location, PHP_URL_QUERY), $query);
+        $this->assertArrayHasKey('oauth_code', $query);
+        $cached = Cache::get('oauth_exchange:' . $query['oauth_code']);
+        $this->assertNotNull($cached);
+        $this->assertEquals($user->user_id, $cached['user_id']);
+        $this->assertEquals('google-sub-789', $user->fresh()->google_id);
+    }
+
+    public function test_exchange_endpoint_returns_sanctum_login_payload_and_invalidates_code(): void
+    {
+        $sekolah = Sekolah::first();
+        $semester = Semester::where('periode_aktif', 1)->first();
+
+        $user = User::create([
+            'name' => 'Guru Exchange',
+            'email' => 'exchange@guru.smk.belajar.id',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+
+        $code = Str::random(64);
+        Cache::put("oauth_exchange:{$code}", [
+            'user_id' => $user->user_id,
+            'semester_id' => $semester->semester_id,
+        ], now()->addSeconds(60));
+
+        $first = $this->postJson('/api/auth/google/exchange', ['code' => $code]);
+        $first->assertStatus(200);
+        $first->assertJsonStructure([
+            'accessToken',
+            'userData',
+            'sekolah',
+            'semester',
+            'userAbility',
+            'roles',
+        ]);
+
+        // Second attempt with the same one-time code must fail
+        $second = $this->postJson('/api/auth/google/exchange', ['code' => $code]);
+        $second->assertStatus(422);
+    }
+}

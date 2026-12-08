@@ -3,6 +3,7 @@
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\SocialAuthController;
 use App\Http\Controllers\SettingController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\SinkronisasiController;
@@ -22,12 +23,15 @@ Route::group(['prefix' => 'auth'], function () {
     Route::get('/allow-register', [AuthController::class, 'allow_register']);
     Route::post('register', [AuthController::class, 'register']);
     Route::post('login', [AuthController::class, 'login']);
+    Route::post('google/exchange', [SocialAuthController::class, 'exchange'])->middleware('throttle:10,1');
     Route::post('reset-password', [AuthController::class, 'reset_password']);
     Route::post('get-email', [AuthController::class, 'get_email']); 
     Route::group(['middleware' => 'auth:sanctum'], function() {
         Route::get('logout', [AuthController::class, 'logout']);
         Route::get('user', [AuthController::class, 'user']);
         Route::post('user', [AuthController::class, 'user']);
+        Route::post('google/link-token', [SocialAuthController::class, 'createLinkToken']);
+        Route::delete('google/unlink', [SocialAuthController::class, 'unlink']);
     });
 });
 Route::group(['prefix' => 'sinkronisasi'], function () {
