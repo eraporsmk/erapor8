@@ -57,6 +57,10 @@ const loadingButton = ref(false)
 const googleOAuthEnabled = ref(false)
 const loadingGoogle = ref(false)
 const oauthError = ref('')
+const selectDialog = ref(false)
+const selectToken = ref('')
+const candidateAccounts = ref([])
+const selectingUserId = ref(null)
 
 const applyAuthSession = async (res) => {
   const { accessToken, userData, sekolah, semester, userAbility, roles } = res;
@@ -124,6 +128,50 @@ const exchangeGoogleCode = async (code) => {
   }
 };
 
+const loadCandidateAccounts = async (token) => {
+  loadingGoogle.value = true
+  selectToken.value = token
+  try {
+    const res = await $api("/auth/google/accounts", {
+      method: "POST",
+      body: { token },
+      onResponseError({ response }) {
+        oauthError.value = response._data?.message || 'Sesi pemilihan akun kedaluwarsa.'
+        loadingGoogle.value = false
+      },
+    });
+    candidateAccounts.value = res.accounts || []
+    selectDialog.value = candidateAccounts.value.length > 0
+    loadingGoogle.value = false
+  } catch (err) {
+    console.error(err);
+    loadingGoogle.value = false
+  }
+};
+
+const chooseCandidateAccount = async (userId) => {
+  selectingUserId.value = userId
+  try {
+    const res = await $api("/auth/google/select", {
+      method: "POST",
+      body: {
+        token: selectToken.value,
+        user_id: userId,
+      },
+      onResponseError({ response }) {
+        oauthError.value = response._data?.message || 'Gagal masuk ke akun yang dipilih.'
+        selectDialog.value = false
+        selectingUserId.value = null
+      },
+    });
+    selectDialog.value = false
+    await applyAuthSession(res);
+  } catch (err) {
+    console.error(err);
+    selectingUserId.value = null
+  }
+};
+
 const onSubmit = () => {
   refVForm.value?.validate().then(({ valid: isValid }) => {
     if (isValid) login();
@@ -146,6 +194,10 @@ onMounted(async () => {
     const code = String(route.query.oauth_code);
     router.replace({ query: {} });
     await exchangeGoogleCode(code);
+  } else if (route.query.oauth_select) {
+    const token = String(route.query.oauth_select);
+    router.replace({ query: {} });
+    await loadCandidateAccounts(token);
   }
 });
 const fetchData = async () => {
@@ -254,6 +306,43 @@ const fetchData = async () => {
       </VCard>
     </VCol>
   </VRow>
+
+  <VDialog v-model="selectDialog" max-width="480" persistent>
+    <VCard title="Pilih Akun e-Rapor">
+      <VCardText>
+        <p class="text-body-2 mb-4">
+          Akun belajar.id Anda tertaut dengan beberapa akun e-Rapor. Pilih akun yang ingin digunakan untuk masuk:
+        </p>
+        <VList lines="two" border rounded>
+          <VListItem v-for="acc in candidateAccounts" :key="acc.user_id"
+            :disabled="Boolean(selectingUserId)"
+            @click="chooseCandidateAccount(acc.user_id)">
+            <VListItemTitle class="font-weight-medium">
+              {{ acc.name }}
+            </VListItemTitle>
+            <VListItemSubtitle>
+              {{ acc.email }}
+              <div class="d-flex flex-wrap gap-1 mt-1">
+                <VChip v-for="r in acc.roles" :key="r" size="x-small" color="primary" variant="tonal">
+                  {{ r }}
+                </VChip>
+              </div>
+            </VListItemSubtitle>
+            <template #append>
+              <VProgressCircular v-if="selectingUserId === acc.user_id" indeterminate size="20" color="primary" />
+              <VIcon v-else icon="tabler-chevron-right" />
+            </template>
+          </VListItem>
+        </VList>
+      </VCardText>
+      <VCardActions>
+        <VSpacer />
+        <VBtn variant="text" color="secondary" :disabled="Boolean(selectingUserId)" @click="selectDialog = false">
+          Batal
+        </VBtn>
+      </VCardActions>
+    </VCard>
+  </VDialog>
 </template>
 
 <style lang="scss">

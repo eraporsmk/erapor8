@@ -239,4 +239,141 @@ class SocialAuthTest extends TestCase
         $response->assertJsonPath('color', 'success');
         $this->assertEquals('guru.target@guru.smk.belajar.id', $guru->fresh()->email_belajar);
     }
+
+    public function test_admin_can_assign_same_email_belajar_to_multiple_users(): void
+    {
+        $sekolah = Sekolah::first();
+        $admin = User::create([
+            'name' => 'Admin Multi',
+            'email' => 'admin.multi@smk.sch.id',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+        $guru = User::create([
+            'name' => 'Guru Multi',
+            'email' => 'guru.multi@msn.com',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+
+        $sharedEmail = 'dwi.multi@admin.smk.belajar.id';
+
+        $res1 = $this->actingAs($admin)->postJson('/api/setting/update-user', [
+            'aksi' => 'update-email-belajar',
+            'user_id' => $admin->user_id,
+            'email_belajar' => $sharedEmail,
+        ]);
+        $res2 = $this->actingAs($admin)->postJson('/api/setting/update-user', [
+            'aksi' => 'update-email-belajar',
+            'user_id' => $guru->user_id,
+            'email_belajar' => $sharedEmail,
+        ]);
+
+        $res1->assertStatus(200);
+        $res2->assertStatus(200);
+        $this->assertEquals($sharedEmail, $admin->fresh()->email_belajar);
+        $this->assertEquals($sharedEmail, $guru->fresh()->email_belajar);
+    }
+
+    public function test_google_callback_redirects_to_account_selector_when_multiple_users_match(): void
+    {
+        $this->enableGoogleOAuth(belajarOnly: true);
+        $sekolah = Sekolah::first();
+        $semester = Semester::where('periode_aktif', 1)->first();
+
+        $userA = User::create([
+            'name' => 'Akun Admin',
+            'email' => 'admin.a@smk.sch.id',
+            'email_belajar' => 'shared@guru.smk.belajar.id',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+        $userB = User::create([
+            'name' => 'Akun Guru',
+            'email' => 'guru.b@msn.com',
+            'email_belajar' => 'shared@guru.smk.belajar.id',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+
+        $this->mockSocialiteUser('google-sub-shared', 'shared@guru.smk.belajar.id');
+
+        $response = $this->withSession(['oauth_semester_id' => $semester->semester_id])
+            ->get('/auth/google/callback');
+
+        $response->assertRedirect();
+        $location = $response->headers->get('Location');
+        $this->assertStringContainsString('/login?oauth_select=', $location);
+
+        parse_str(parse_url($location, PHP_URL_QUERY), $query);
+        $cached = Cache::get('oauth_select:' . $query['oauth_select']);
+        $this->assertNotNull($cached);
+        $this->assertEqualsCanonicalizing([$userA->user_id, $userB->user_id], $cached['user_ids']);
+        $this->assertEquals('google-sub-shared', $userA->fresh()->google_id);
+        $this->assertEquals('google-sub-shared', $userB->fresh()->google_id);
+    }
+
+    public function test_google_accounts_and_select_endpoints_enforce_candidate_list(): void
+    {
+        $sekolah = Sekolah::first();
+        $semester = Semester::where('periode_aktif', 1)->first();
+
+        $userA = User::create([
+            'name' => 'Kandidat A',
+            'email' => 'kandidat.a@smk.sch.id',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+        $userB = User::create([
+            'name' => 'Kandidat B',
+            'email' => 'kandidat.b@msn.com',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+        $outsider = User::create([
+            'name' => 'Orang Luar',
+            'email' => 'outsider@smk.sch.id',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+
+        $token = Str::random(64);
+        Cache::put("oauth_select:{$token}", [
+            'user_ids' => [$userA->user_id, $userB->user_id],
+            'semester_id' => $semester->semester_id,
+        ], now()->addSeconds(120));
+
+        $listRes = $this->postJson('/api/auth/google/accounts', ['token' => $token]);
+        $listRes->assertStatus(200);
+        $listRes->assertJsonCount(2, 'accounts');
+
+        // Reject user_id outside candidate list (IDOR protection)
+        $badSelect = $this->postJson('/api/auth/google/select', [
+            'token' => $token,
+            'user_id' => $outsider->user_id,
+        ]);
+        $badSelect->assertStatus(422);
+
+        // Allow valid candidate
+        $goodSelect = $this->postJson('/api/auth/google/select', [
+            'token' => $token,
+            'user_id' => $userB->user_id,
+        ]);
+        $goodSelect->assertStatus(200);
+        $goodSelect->assertJsonPath('userData.user_id', $userB->user_id);
+
+        // Token must be single-use once selected
+        $reuse = $this->postJson('/api/auth/google/select', [
+            'token' => $token,
+            'user_id' => $userA->user_id,
+        ]);
+        $reuse->assertStatus(422);
+    }
 }

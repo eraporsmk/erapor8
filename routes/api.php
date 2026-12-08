@@ -24,6 +24,8 @@ Route::group(['prefix' => 'auth'], function () {
     Route::post('register', [AuthController::class, 'register']);
     Route::post('login', [AuthController::class, 'login']);
     Route::post('google/exchange', [SocialAuthController::class, 'exchange'])->middleware('throttle:10,1');
+    Route::post('google/accounts', [SocialAuthController::class, 'accounts'])->middleware('throttle:10,1');
+    Route::post('google/select', [SocialAuthController::class, 'selectAccount'])->middleware('throttle:10,1');
     Route::post('reset-password', [AuthController::class, 'reset_password']);
     Route::post('get-email', [AuthController::class, 'get_email']); 
     Route::group(['middleware' => 'auth:sanctum'], function() {

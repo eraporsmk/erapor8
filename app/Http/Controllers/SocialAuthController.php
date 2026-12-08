@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Semester;
+use App\Models\Team;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -161,17 +162,6 @@ class SocialAuthController extends Controller
                 return redirect('/profile?oauth_error=' . urlencode('Akun pengguna tidak ditemukan.'));
             }
 
-            $conflict = User::where('user_id', '!=', $user->user_id)
-                ->where(function ($q) use ($googleId, $googleEmail) {
-                    $q->where('google_id', $googleId)
-                        ->orWhereRaw('LOWER(email_belajar) = ?', [$googleEmail]);
-                })
-                ->exists();
-
-            if ($conflict) {
-                return redirect('/profile?oauth_error=' . urlencode('Akun belajar.id ini sudah tertaut ke pengguna lain.'));
-            }
-
             $user->update([
                 'google_id' => $googleId,
                 'email_belajar' => $googleEmail,
@@ -180,26 +170,39 @@ class SocialAuthController extends Controller
             return redirect('/profile?oauth_linked=1');
         }
 
-        $user = User::where('google_id', $googleId)
+        $users = User::where('google_id', $googleId)
             ->orWhereRaw('LOWER(email_belajar) = ?', [$googleEmail])
             ->orWhereRaw('LOWER(email) = ?', [$googleEmail])
-            ->first();
+            ->get();
 
-        if (!$user) {
+        if ($users->isEmpty()) {
             return redirect('/login?oauth_error=' . urlencode('Akun Google (' . $googleEmail . ') belum terdaftar atau tertaut di e-Rapor.'));
         }
 
-        if (empty($user->google_id)) {
-            $user->update(['google_id' => $googleId]);
+        foreach ($users as $matchedUser) {
+            if (empty($matchedUser->google_id)) {
+                $matchedUser->update(['google_id' => $googleId]);
+            }
         }
 
-        $code = Str::random(64);
-        Cache::put("oauth_exchange:{$code}", [
-            'user_id' => $user->user_id,
-            'semester_id' => $semesterId,
-        ], now()->addSeconds(60));
+        if ($users->count() === 1) {
+            $user = $users->first();
+            $code = Str::random(64);
+            Cache::put("oauth_exchange:{$code}", [
+                'user_id' => $user->user_id,
+                'semester_id' => $semesterId,
+            ], now()->addSeconds(60));
 
-        return redirect('/login?oauth_code=' . $code);
+            return redirect('/login?oauth_code=' . $code);
+        }
+
+        $selectToken = Str::random(64);
+        Cache::put("oauth_select:{$selectToken}", [
+            'user_ids' => $users->pluck('user_id')->values()->all(),
+            'semester_id' => $semesterId,
+        ], now()->addSeconds(120));
+
+        return redirect('/login?oauth_select=' . $selectToken);
     }
 
     public function exchange(Request $request)
@@ -221,6 +224,88 @@ class SocialAuthController extends Controller
                 'message' => 'Pengguna tidak ditemukan.',
             ], 422);
         }
+
+        $semesterId = $payload['semester_id']
+            ?: Semester::where('periode_aktif', 1)->first()?->semester_id;
+
+        $request->merge(['semester_id' => $semesterId]);
+
+        return response()->json(app(AuthController::class)->loggedUser($user));
+    }
+
+    public function accounts(Request $request)
+    {
+        $request->validate([
+            'token' => 'required|string',
+        ]);
+
+        $payload = Cache::get('oauth_select:' . $request->input('token'));
+        if (!$payload || empty($payload['user_ids'])) {
+            return response()->json([
+                'message' => 'Sesi pemilihan akun tidak valid atau sudah kedaluwarsa.',
+            ], 422);
+        }
+
+        $semester = Semester::find($payload['semester_id']);
+        $team = $semester ? Team::where('name', $semester->nama)->first() : null;
+
+        $accounts = User::whereIn('user_id', $payload['user_ids'])
+            ->get()
+            ->map(function (User $user) use ($team) {
+                $roles = [];
+                if ($team) {
+                    $roles = $user->rolesTeams()
+                        ->wherePivot('team_id', $team->id)
+                        ->pluck('display_name')
+                        ->values()
+                        ->all();
+                }
+                if (empty($roles)) {
+                    if ($user->sekolah_id && !$user->peserta_didik_id && !$user->guru_id) {
+                        $roles = ['Administrator'];
+                    } elseif ($user->guru_id) {
+                        $roles = ['Guru / PTK'];
+                    } elseif ($user->peserta_didik_id) {
+                        $roles = ['Peserta Didik'];
+                    }
+                }
+
+                return [
+                    'user_id' => $user->user_id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'roles' => $roles,
+                ];
+            })
+            ->values()
+            ->all();
+
+        return response()->json(['accounts' => $accounts]);
+    }
+
+    public function selectAccount(Request $request)
+    {
+        $request->validate([
+            'token' => 'required|string',
+            'user_id' => 'required|string',
+        ]);
+
+        $cacheKey = 'oauth_select:' . $request->input('token');
+        $payload = Cache::get($cacheKey);
+        if (!$payload || empty($payload['user_ids']) || !in_array($request->input('user_id'), $payload['user_ids'], true)) {
+            return response()->json([
+                'message' => 'Pilihan akun tidak valid atau sesi telah kedaluwarsa.',
+            ], 422);
+        }
+
+        $user = User::find($request->input('user_id'));
+        if (!$user) {
+            return response()->json([
+                'message' => 'Pengguna tidak ditemukan.',
+            ], 422);
+        }
+
+        Cache::forget($cacheKey);
 
         $semesterId = $payload['semester_id']
             ?: Semester::where('periode_aktif', 1)->first()?->semester_id;
