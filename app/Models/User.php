@@ -6,8 +6,10 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\HasApiTokens;
 use Laratrust\Contracts\LaratrustUser;
 use Laratrust\Traits\HasRolesAndPermissions;
@@ -26,6 +28,7 @@ class User extends Authenticatable
     protected $primaryKey = 'user_id';
     protected $guarded = [];
     protected $appends = ['login_terakhir'];
+    protected static bool $defaultPasswordColumnReady = false;
 
     /**
      * The attributes that should be hidden for serialization.
@@ -47,7 +50,26 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_default_password' => 'boolean',
         ];
+    }
+
+    /**
+     * Ensure users.is_default_password exists on databases updated without running migrations.
+     */
+    public static function ensureDefaultPasswordColumn(): void
+    {
+        if (!app()->runningUnitTests() && static::$defaultPasswordColumnReady) {
+            return;
+        }
+
+        if (!Schema::hasColumn('users', 'is_default_password')) {
+            Schema::table('users', function (Blueprint $table) {
+                $table->boolean('is_default_password')->nullable()->default(null);
+            });
+        }
+
+        static::$defaultPasswordColumnReady = true;
     }
     public function sekolah()
     {

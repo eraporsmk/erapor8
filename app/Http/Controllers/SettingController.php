@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use App\Services\BackupArchiveService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use App\Models\Role;
@@ -474,12 +476,14 @@ class SettingController extends Controller
             $update = $user->removeRole(request()->role, request()->periode_aktif);
         }
         if(request()->aksi == 'reset-password'){
+            User::ensureDefaultPasswordColumn();
             $text_success = 'Password pengguna berhasil direset';
             $text_failed = 'Password pengguna gagal direset.';
             if(!$user->default_password){
                 $user->default_password = strtolower(Str::random(8));
             }
             $user->password = bcrypt($user->default_password);
+            $user->is_default_password = true;
             $update = $user->save();
         }
         if(request()->aksi == 'update-email-belajar'){
@@ -535,6 +539,7 @@ class SettingController extends Controller
         return response()->json($data);
     }
     private function generate_ptk(){
+        User::ensureDefaultPasswordColumn();
         $insert = 0;
         $data = Ptk::where(function($query){
             $query->whereDoesntHave('ptk_keluar', function($query){
@@ -582,6 +587,7 @@ class SettingController extends Controller
 						'password_dapo'	=> md5($new_password),
 						'guru_id'	=> $d->guru_id,
 						'default_password' => $new_password,
+						'is_default_password' => true,
                     ]);
                 }
                 $user->removeRoles($all_role, request()->periode_aktif);
@@ -666,6 +672,7 @@ class SettingController extends Controller
             ->exists();
     }
     private function generate_pd(){
+        User::ensureDefaultPasswordColumn();
         $insert = 0;
         $role = Role::where('name', 'siswa')->first();
         $adminRole = Role::where('name', 'admin')->first();
@@ -691,6 +698,7 @@ class SettingController extends Controller
 						'password_dapo'	=> md5($new_password),
 						'peserta_didik_id'	=> $d->peserta_didik_id,
 						'default_password' => $new_password,
+						'is_default_password' => true,
                     ]);
                 } elseif(!$user->email){
                     $user_email = $this->check_email($d, 'peserta_didik_id');
@@ -821,7 +829,7 @@ class SettingController extends Controller
             ]);
         }
     }
-    public function upload_restore(){
+    public function upload_restore(BackupArchiveService $backupArchiveService){
         request()->validate(
             [
                 'zip_file' => 'required|mimes:zip',
@@ -831,6 +839,12 @@ class SettingController extends Controller
                 'zip_file.mimes' => 'Berkas Database harus berekstensi .ZIP',
             ]
         );
+        $validation = $backupArchiveService->validateZip(request()->zip_file->getRealPath());
+        if (!$validation['valid']) {
+            throw ValidationException::withMessages([
+                'zip_file' => [$validation['message']],
+            ]);
+        }
         $file = request()->zip_file->store($this->folder, 'local');
     }
     public function proses_restore($file){

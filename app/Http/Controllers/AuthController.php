@@ -393,7 +393,9 @@ class AuthController extends Controller
             $user->name = request()->name;
             $user->email = request()->email;
             if(request()->password){
+                User::ensureDefaultPasswordColumn();
                 $user->password = bcrypt(request()->password);
+                $user->is_default_password = false;
             }
             if(request()->photo){
                 $photo = request()->photo->store('profile-photos', 'public');
@@ -598,7 +600,11 @@ class AuthController extends Controller
                     'error' => TRUE,
                 ];
             } else {
-                $user = User::where('email', request()->email)->update(['password' => Hash::make(request()->password)]);
+                User::ensureDefaultPasswordColumn();
+                $user = User::where('email', request()->email)->update([
+                    'password' => Hash::make(request()->password),
+                    'is_default_password' => false,
+                ]);
                 DB::table('password_resets')->where(['email'=> request()->email])->delete();
                 $data = [
                     'color' => 'success',
