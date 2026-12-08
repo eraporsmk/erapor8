@@ -224,6 +224,9 @@ class SinkronisasiController extends Controller
                         $query->where('jenis_rombel', 1);
                     });
                 });
+                $query->whereDoesntHave('pd_keluar', function($query){
+                    $query->where('semester_id', request()->semester_id);
+                });
             },
             'peserta_didik as pd_keluar_count' => function($query){
                 $query->whereHas('pd_keluar', function($query){
@@ -753,20 +756,398 @@ class SinkronisasiController extends Controller
         return response()->json($data);
     }
     public function synchronizer(){
+        set_time_limit(0);
         $items = json_decode(prepare_receive(request()->json));
+        if (request()->table === 'update_admin') {
+            return $this->updateAdminFromSynchronizer($items);
+        }
+        if (request()->table === 'list_matev_pending') {
+            return $this->listMatevPendingFromSynchronizer($items);
+        }
+        if (request()->table === 'export_nilai_rombel') {
+            return $this->exportNilaiRombelFromSynchronizer($items);
+        }
+        if (request()->table === 'mark_matev_terkirim') {
+            return $this->markMatevTerkirimFromSynchronizer($items);
+        }
         $function = 'simpan_'.str_replace('-', '_', request()->table);
         $result = [];
+        $errors = [];
         if(is_array($items)){
             foreach($items as $k => $item){
-                $result[] = $function($item);
+                try {
+                    $result[] = $function($item);
+                } catch (\Throwable $e) {
+                    $nama = is_object($item) ? ($item->nama ?? ('Item #' . $k)) : ($item['nama'] ?? ('Item #' . $k));
+                    $nisn = is_object($item) ? ($item->nisn ?? '-') : ($item['nisn'] ?? '-');
+                    $errors[] = [
+                        'index' => $k,
+                        'nama'  => $nama,
+                        'nisn'  => $nisn,
+                        'error' => $e->getMessage(),
+                    ];
+                    \Log::error('synchronizer ['.(request()->table).'] error on item '.$k.': '.$e->getMessage());
+                }
             }
         }
-        $data = [
-            'json' => $items,
-			//'result' => $result,
-        ];
-        return response()->json($data);
+        return response()->json([
+            'processed' => count($result),
+            'errors'    => $errors,
+        ]);
     }
+
+    /**
+     * Verify X-Api-Key matches payload sekolah_id and exists for the given NPSN.
+     * Returns [payload, Sekolah] on success, or a JSON error response on failure.
+     */
+    private function verifySynchronizerSchoolOwnership($items): array
+    {
+        $raw = is_array($items) ? ($items[0] ?? null) : $items;
+        $payload = $raw ? array_to_object($raw) : null;
+        $apiKey = request()->header('X-Api-Key');
+
+        if (!$payload || empty($payload->sekolah_id) || empty($payload->npsn) || $apiKey !== $payload->sekolah_id) {
+            return [null, null, response()->json([
+                'success' => false,
+                'message' => 'Akses ditolak: sekolah_id tidak cocok dengan X-Api-Key.',
+            ], 403)];
+        }
+
+        $sekolah = Sekolah::where('sekolah_id', $payload->sekolah_id)
+            ->where('npsn', $payload->npsn)
+            ->first();
+
+        if (!$sekolah) {
+            return [null, null, response()->json([
+                'success' => false,
+                'message' => 'Sekolah dengan NPSN tersebut tidak ditemukan di e-Rapor.',
+            ], 404)];
+        }
+
+        return [$payload, $sekolah, null];
+    }
+
+    /**
+     * List active rombels and pending MatevRapor counts for Nilai Relay.
+     */
+    private function listMatevPendingFromSynchronizer($items)
+    {
+        [$payload, $sekolah, $errorResponse] = $this->verifySynchronizerSchoolOwnership($items);
+        if ($errorResponse) {
+            return $errorResponse;
+        }
+
+        $semesterId = $payload->semester_id ?? null;
+        if (empty($semesterId)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'semester_id wajib diisi.',
+            ], 422);
+        }
+
+        $rombels = RombonganBelajar::where('sekolah_id', $sekolah->sekolah_id)
+            ->where('semester_id', $semesterId)
+            ->orderBy('tingkat')
+            ->orderBy('nama')
+            ->get(['rombongan_belajar_id', 'nama', 'tingkat', 'jenis_rombel']);
+
+        $rombelIds = $rombels->pluck('rombongan_belajar_id')->all();
+        $matevCounts = [];
+        $pembelajaranCounts = [];
+        $pklRombelIds = [];
+        $pklTingkatMap = [];
+
+        if (count($rombelIds)) {
+            $rows = MatevRapor::whereIn('rombongan_belajar_id', $rombelIds)
+                ->selectRaw('rombongan_belajar_id, COUNT(*) as total_matev, SUM(CASE WHEN COALESCE(status, 0) = 1 THEN 1 ELSE 0 END) as sent_matev')
+                ->groupBy('rombongan_belajar_id')
+                ->get();
+            foreach ($rows as $row) {
+                $matevCounts[$row->rombongan_belajar_id] = [
+                    'total' => (int) $row->total_matev,
+                    'sent' => (int) $row->sent_matev,
+                ];
+            }
+
+            $pembelajaranRows = Pembelajaran::with('mata_pelajaran')
+                ->whereIn('rombongan_belajar_id', $rombelIds)
+                ->get(['rombongan_belajar_id', 'mata_pelajaran_id', 'kelompok_id', 'no_urut', 'induk_pembelajaran_id', 'nama_mata_pelajaran']);
+
+            $rombelById = $rombels->keyBy('rombongan_belajar_id');
+            foreach ($pembelajaranRows as $pb) {
+                $rid = $pb->rombongan_belajar_id;
+                if (!is_null($pb->kelompok_id) && !is_null($pb->no_urut) && is_null($pb->induk_pembelajaran_id)) {
+                    $pembelajaranCounts[$rid] = ($pembelajaranCounts[$rid] ?? 0) + 1;
+                }
+
+                $mapelNama = strtolower((string) ($pb->nama_mata_pelajaran ?: ($pb->mata_pelajaran->nama ?? '')));
+                $isPklPb = ((int) $pb->mata_pelajaran_id === 800001000)
+                    || !is_null($pb->induk_pembelajaran_id)
+                    || str_contains($mapelNama, 'praktik kerja lapangan')
+                    || str_contains($mapelNama, 'pkl');
+
+                if ($isPklPb) {
+                    $pklRombelIds[$rid] = true;
+                    $rombelObj = $rombelById->get($rid);
+                    if ($rombelObj && in_array((int) $rombelObj->jenis_rombel, [1, 8, 9], true)) {
+                        $pklTingkatMap[(string) $rombelObj->tingkat] = true;
+                    }
+                }
+            }
+        }
+
+        $data = $rombels->map(function ($rombel) use ($matevCounts, $pembelajaranCounts, $pklRombelIds, $pklTingkatMap) {
+            $rid = $rombel->rombongan_belajar_id;
+            $counts = $matevCounts[$rid] ?? ['total' => 0, 'sent' => 0];
+            $pbCount = $pembelajaranCounts[$rid] ?? 0;
+            $isPklRombel = !empty($pklRombelIds[$rid]);
+            $isMatpelPilihan = ((int) $rombel->jenis_rombel === 16);
+            $hasPklOnTingkat = !empty($pklTingkatMap[(string) $rombel->tingkat]);
+            $pklSkipReason = ($isMatpelPilihan && $hasPklOnTingkat && $counts['total'] === 0 && $pbCount === 0)
+                ? 'Semester PKL (Matpel Pilihan kosong)'
+                : null;
+
+            return [
+                'rombongan_belajar_id' => $rid,
+                'nama' => $rombel->nama,
+                'tingkat' => $rombel->tingkat,
+                'jenis_rombel' => (int) $rombel->jenis_rombel,
+                'pembelajaran_count' => $pbCount,
+                'total_matev' => $counts['total'],
+                'sent_matev' => $counts['sent'],
+                'pending_matev' => max(0, $counts['total'] - $counts['sent']),
+                'is_pkl_rombel' => $isPklRombel,
+                'pkl_skip_reason' => $pklSkipReason,
+            ];
+        })->values();
+
+        return response()->json([
+            'success' => true,
+            'rombels' => $data,
+        ]);
+    }
+
+    /**
+     * Export MatevRapor and student final grades for a single rombel for Nilai Relay.
+     */
+    private function exportNilaiRombelFromSynchronizer($items)
+    {
+        [$payload, $sekolah, $errorResponse] = $this->verifySynchronizerSchoolOwnership($items);
+        if ($errorResponse) {
+            return $errorResponse;
+        }
+
+        $rombelId = $payload->rombongan_belajar_id ?? null;
+        if (empty($rombelId)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'rombongan_belajar_id wajib diisi.',
+            ], 422);
+        }
+
+        $rombel = RombonganBelajar::where('rombongan_belajar_id', $rombelId)
+            ->where('sekolah_id', $sekolah->sekolah_id)
+            ->first();
+
+        if (!$rombel) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Rombel tidak ditemukan untuk sekolah ini.',
+            ], 404);
+        }
+
+        if (MatevRapor::where('rombongan_belajar_id', $rombelId)->count() === 0) {
+            $this->createMatev($rombelId);
+        }
+
+        $matevList = MatevRapor::with(['pembelajaran' => function ($query) {
+            $query->with(['all_nilai_akhir_pengetahuan', 'all_nilai_akhir_kurmer']);
+        }])->where('rombongan_belajar_id', $rombelId)->get();
+
+        $exported = [];
+        foreach ($matevList as $matev) {
+            $matevPayload = $matev->toArray();
+            unset($matevPayload['status'], $matevPayload['pembelajaran']);
+            $matevPayload['nm_mata_evaluasi'] = Str::limit($matev->nm_mata_evaluasi, 40);
+
+            $nilaiRows = [];
+            if ($matev->pembelajaran) {
+                $source = $matev->pembelajaran->all_nilai_akhir_pengetahuan->count()
+                    ? $matev->pembelajaran->all_nilai_akhir_pengetahuan
+                    : $matev->pembelajaran->all_nilai_akhir_kurmer;
+                foreach ($source as $nilaiAkhir) {
+                    $nilaiRows[] = [
+                        'nilai_id' => $nilaiAkhir->nilai_akhir_id,
+                        'id_evaluasi' => $matev->id_evaluasi,
+                        'anggota_rombel_id' => $nilaiAkhir->anggota_rombel_id,
+                        'nilai_kognitif_angka' => $nilaiAkhir->nilai,
+                    ];
+                }
+            }
+
+            $exported[] = [
+                'id_evaluasi' => $matev->id_evaluasi,
+                'nm_mata_evaluasi' => $matevPayload['nm_mata_evaluasi'],
+                'status' => (int) ($matev->status ?? 0),
+                'matev' => $matevPayload,
+                'nilai' => $nilaiRows,
+            ];
+        }
+
+        return response()->json([
+            'success' => true,
+            'rombongan_belajar_id' => $rombelId,
+            'nama_rombel' => $rombel->nama,
+            'matev_list' => $exported,
+        ]);
+    }
+
+    /**
+     * Mark MatevRapor records as sent (status = 1) after local Dapodik push succeeds.
+     */
+    private function markMatevTerkirimFromSynchronizer($items)
+    {
+        [$payload, $sekolah, $errorResponse] = $this->verifySynchronizerSchoolOwnership($items);
+        if ($errorResponse) {
+            return $errorResponse;
+        }
+
+        $rombelId = $payload->rombongan_belajar_id ?? null;
+        $idEvaluasiList = is_array($payload->id_evaluasi_list ?? null) ? $payload->id_evaluasi_list : [];
+        if (empty($rombelId) || !count($idEvaluasiList)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'rombongan_belajar_id dan id_evaluasi_list wajib diisi.',
+            ], 422);
+        }
+
+        $rombel = RombonganBelajar::where('rombongan_belajar_id', $rombelId)
+            ->where('sekolah_id', $sekolah->sekolah_id)
+            ->first();
+
+        if (!$rombel) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Rombel tidak ditemukan untuk sekolah ini.',
+            ], 404);
+        }
+
+        $updated = MatevRapor::where('rombongan_belajar_id', $rombelId)
+            ->whereIn('id_evaluasi', $idEvaluasiList)
+            ->update(['status' => 1]);
+
+        return response()->json([
+            'success' => true,
+            'updated' => $updated,
+        ]);
+    }
+
+    /**
+     * Update the school Administrator email & password from Synchronizer.
+     * Protected by auth.apikey + strict X-Api-Key/NPSN ownership checks.
+     */
+    private function updateAdminFromSynchronizer($items)
+    {
+        [$payload, $sekolah, $errorResponse] = $this->verifySynchronizerSchoolOwnership($items);
+        if ($errorResponse) {
+            return $errorResponse;
+        }
+
+        $email = strtolower(trim((string) ($payload->email ?? '')));
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Format email operator Dapodik tidak valid.',
+            ], 422);
+        }
+
+        $password = (string) ($payload->password ?? '');
+        if ($password === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Password operator Dapodik tidak ditemukan.',
+            ], 422);
+        }
+        $password = $this->normalizeDapodikPasswordHash($password);
+
+        $adminUser = User::where('sekolah_id', $sekolah->sekolah_id)
+            ->whereHas('roles', function ($q) {
+                $q->where('name', 'admin');
+            })
+            ->first();
+
+        if (!$adminUser) {
+            $adminUser = User::where('sekolah_id', $sekolah->sekolah_id)
+                ->where('name', 'Administrator')
+                ->first();
+        }
+
+        if (!$adminUser) {
+            $adminUser = User::where('sekolah_id', $sekolah->sekolah_id)
+                ->where('email', $email)
+                ->first();
+        }
+
+        $emailTaken = User::where('email', $email)
+            ->when($adminUser, fn ($q) => $q->where('user_id', '!=', $adminUser->user_id))
+            ->where(function ($q) use ($sekolah) {
+                $q->where('sekolah_id', '!=', $sekolah->sekolah_id)
+                  ->orWhere('sekolah_id', $sekolah->sekolah_id);
+            })
+            ->exists();
+
+        if ($emailTaken) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Email tersebut sudah digunakan oleh akun lain di e-Rapor.',
+            ], 422);
+        }
+
+        if (!$adminUser) {
+            $adminUser = User::create([
+                'sekolah_id' => $sekolah->sekolah_id,
+                'name' => 'Administrator',
+                'email' => $email,
+                'password' => $password,
+                'last_sync' => now(),
+            ]);
+            $adminRole = Role::where('name', 'admin')->first();
+            $semester = Semester::where('periode_aktif', 1)->first();
+            if ($adminRole && $semester) {
+                $team = Team::updateOrCreate([
+                    'name' => $semester->nama,
+                    'display_name' => $semester->nama,
+                    'description' => $semester->nama,
+                ]);
+                $adminUser->addRole($adminRole, $team);
+            }
+        } else {
+            $adminUser->email = $email;
+            $adminUser->password = $password;
+            $adminUser->last_sync = now();
+            $adminUser->save();
+        }
+
+        return response()->json([
+            'success' => true,
+            'email' => $email,
+            'message' => 'Akun Administrator e-Rapor berhasil diperbarui ke ' . $email . '.',
+        ]);
+    }
+
+    /**
+     * Normalize Dapodik bcrypt prefix ($2b$/$2a$) to $2y$ so Laravel's 'hashed' cast
+     * recognizes it via Hash::isHashed() and does not double-hash the password.
+     */
+    private function normalizeDapodikPasswordHash(string $password): string
+    {
+        if (str_starts_with($password, '$2b$') || str_starts_with($password, '$2a$')) {
+            return '$2y$' . substr($password, 4);
+        }
+
+        return $password;
+    }
+
     public function register(){
         $data = $this->create_user(request()->sekolah);
         return response()->json($data);
@@ -774,7 +1155,7 @@ class SinkronisasiController extends Controller
     private function create_user($data){
         $data = array_to_object($data);
         $email = $data->pengguna->username;
-        $password = $data->pengguna->password;
+        $password = $this->normalizeDapodikPasswordHash((string) $data->pengguna->password);
         $set_data = $data;
         $bentuk_pendidikan = config('erapor.bentuk_pendidikan');
         $allowed = FALSE;

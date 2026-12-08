@@ -15,22 +15,55 @@ use App\Models\PdPkl;
 use App\Models\NilaiPkl;
 use App\Models\AbsensiPkl;
 use App\Models\AnggotaAktPd;
+use App\Models\Pembelajaran;
 
 class PklController extends Controller
 {
+    private function resolvePklGuruIds($guruId, $semesterId = null, $rombonganBelajarId = null): array
+    {
+        $dapodikGuruIds = Pembelajaran::where('mata_pelajaran_id', 800001000)
+            ->when($semesterId, function ($query) use ($semesterId) {
+                $query->where('semester_id', $semesterId);
+            })
+            ->when($rombonganBelajarId, function ($query) use ($rombonganBelajarId) {
+                $query->where('rombongan_belajar_id', $rombonganBelajarId);
+            })
+            ->where(function ($query) use ($guruId) {
+                $query->where('guru_pengajar_id', $guruId)
+                    ->orWhereHas('rombongan_belajar.anggota_rombel.peserta_didik.anggota_akt_pd.akt_pd.bimbing_pd', function ($q) use ($guruId) {
+                        $q->where('guru_id', $guruId);
+                    });
+            })
+            ->pluck('guru_id')
+            ->filter()
+            ->all();
+
+        return array_values(array_unique(array_merge([$guruId], $dapodikGuruIds)));
+    }
+    private function resolveEffectivePklGuruId($guruId, $semesterId, $rombonganBelajarId)
+    {
+        $dapodikGuruId = Pembelajaran::where('mata_pelajaran_id', 800001000)
+            ->where('guru_pengajar_id', $guruId)
+            ->where('semester_id', $semesterId)
+            ->where('rombongan_belajar_id', $rombonganBelajarId)
+            ->value('guru_id');
+
+        return $dapodikGuruId ?: $guruId;
+    }
     public function index(){
-        $data = PraktikKerjaLapangan::where(function($query){
-            $query->where('guru_id', request()->guru_id);
+        $guruIds = $this->resolvePklGuruIds(request()->guru_id, request()->semester_id);
+        $data = PraktikKerjaLapangan::where(function($query) use ($guruIds){
+            $query->whereIn('guru_id', $guruIds);
             $query->where('semester_id', request()->semester_id);
             $query->where('sekolah_id', request()->sekolah_id);
         })->with([
-            'rombongan_belajar' => function($query){
+            'rombongan_belajar' => function($query) use ($guruIds){
                 $query->withCount([
-                    'anggota_rombel' => function($query){
-                        $query->whereHas('peserta_didik', function($query){
-                            $query->whereHas('pd_pkl', function($query){
-                                $query->whereHas('praktik_kerja_lapangan', function($query){
-                                    $query->where('guru_id', request()->guru_id);
+                    'anggota_rombel' => function($query) use ($guruIds){
+                        $query->whereHas('peserta_didik', function($query) use ($guruIds){
+                            $query->whereHas('pd_pkl', function($query) use ($guruIds){
+                                $query->whereHas('praktik_kerja_lapangan', function($query) use ($guruIds){
+                                    $query->whereIn('guru_id', $guruIds);
                                 });
                             });
                         });
@@ -76,9 +109,10 @@ class PklController extends Controller
         );
         $insert = 0;
         if(request()->tp_id){
+            $effectiveGuruId = $this->resolveEffectivePklGuruId(request()->guru_id, request()->semester_id, request()->rombongan_belajar_id);
             $pkl = PraktikKerjaLapangan::create([
                 'sekolah_id' => request()->sekolah_id,
-                'guru_id' => request()->guru_id,
+                'guru_id' => $effectiveGuruId,
                 'rombongan_belajar_id' => request()->rombongan_belajar_id,
                 'akt_pd_id' => request()->akt_pd_id,
                 'tanggal_mulai' => request()->tanggal_mulai,
@@ -136,35 +170,53 @@ class PklController extends Controller
             if(request()->tingkat){
                 $query->where('tingkat', request()->tingkat);
             }
-            $query->whereHas('pembelajaran', function($query){
-                $query->where('guru_id', request()->guru_id);
-                $query->where('mata_pelajaran_id', 800001000);
+            if(request()->semester_id){
                 $query->where('semester_id', request()->semester_id);
-                $query->orWhere('guru_pengajar_id', request()->guru_id);
-                $query->where('mata_pelajaran_id', 800001000);
-                $query->where('semester_id', request()->semester_id);
+            }
+            if(request()->sekolah_id){
+                $query->where('sekolah_id', request()->sekolah_id);
+            }
+            $query->where(function($q){
+                $q->whereHas('pembelajaran', function($q2){
+                    $q2->where('mata_pelajaran_id', 800001000);
+                    $q2->where('semester_id', request()->semester_id);
+                    $q2->where(function($q3){
+                        $q3->where('guru_id', request()->guru_id)
+                           ->orWhere('guru_pengajar_id', request()->guru_id);
+                    });
+                })->orWhere(function($q2){
+                    $q2->whereHas('pembelajaran', function($q3){
+                        $q3->where('mata_pelajaran_id', 800001000);
+                        $q3->where('semester_id', request()->semester_id);
+                    });
+                    $q2->whereHas('anggota_rombel.peserta_didik.anggota_akt_pd.akt_pd.bimbing_pd', function($q3){
+                        $q3->where('guru_id', request()->guru_id);
+                    });
+                });
             });
         })->orderBy('nama')->get();
         return $data;
     }
     private function get_dudi(){
-        $data = Dudi::where(function($query){
+        $guruIds = $this->resolvePklGuruIds(request()->guru_id, request()->semester_id, request()->rombongan_belajar_id);
+        $data = Dudi::where(function($query) use ($guruIds){
             $query->where('sekolah_id', request()->sekolah_id);
-            $query->whereHas('akt_pd', function($query){
+            $query->whereHas('akt_pd', function($query) use ($guruIds){
                 $query->whereHas('anggota_akt_pd', function($query){
                     $query->whereHas('anggota_rombel', function($query){
                         $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
                     });
                 });
-                $query->whereHas('bimbing_pd', function($query){
-                    $query->where('guru_id', request()->guru_id);
+                $query->whereHas('bimbing_pd', function($query) use ($guruIds){
+                    $query->whereIn('guru_id', $guruIds);
                 });
             });
         })->orderBy('nama')->get();
         return $data;
     }
     private function get_akt_pd(){
-        $data = AktPd::where(function($query){
+        $guruIds = $this->resolvePklGuruIds(request()->guru_id, request()->semester_id, request()->rombongan_belajar_id);
+        $data = AktPd::where(function($query) use ($guruIds){
             $query->where('sekolah_id', request()->sekolah_id);
             $query->whereHas('dudi', function($query){
                 $query->where('mou.dudi_id', request()->dudi_id);
@@ -174,15 +226,16 @@ class PklController extends Controller
                     $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
                 });
             });
-            $query->whereHas('bimbing_pd', function($query){
-                $query->where('guru_id', request()->guru_id);
+            $query->whereHas('bimbing_pd', function($query) use ($guruIds){
+                $query->whereIn('guru_id', $guruIds);
             });
         })->with(['pembimbing'])->orderBy('judul_akt_pd')->get();
         return $data;
     }
     private function get_tp(){
-        $data = TujuanPembelajaran::whereHas('tp_mapel', function($query){
-            $query->where('guru_id', request()->guru_id);
+        $guruIds = $this->resolvePklGuruIds(request()->guru_id, request()->semester_id);
+        $data = TujuanPembelajaran::whereHas('tp_mapel', function($query) use ($guruIds){
+            $query->whereIn('guru_id', $guruIds);
             $query->where('mata_pelajaran_id', 800001000);
             $query->where('semester_id', request()->semester_id);
         })->get();
@@ -201,6 +254,14 @@ class PklController extends Controller
                 $segments = Str::of($uuid)->split('/[\s#]+/');
                 $peserta_didik_id = $segments->last();
                 $tp_id = $segments->first();
+                if ($nilai === null || $nilai === '') {
+                    NilaiPkl::where('peserta_didik_id', $peserta_didik_id)
+                        ->where('pkl_id', request()->pkl_id)
+                        ->where('tp_id', $tp_id)
+                        ->delete();
+                    $insert++;
+                    continue;
+                }
                 NilaiPkl::updateOrCreate(
                     [
                         'peserta_didik_id' => $peserta_didik_id,
@@ -285,9 +346,10 @@ class PklController extends Controller
         }
         if(request()->aksi == 'add'){
             if(request()->tp_id){
+                $effectiveGuruId = $this->resolveEffectivePklGuruId(request()->guru_id, request()->semester_id, request()->rombongan_belajar_id);
                 $pkl = PraktikKerjaLapangan::create([
                     'sekolah_id' => request()->sekolah_id,
-                    'guru_id' => request()->guru_id,
+                    'guru_id' => $effectiveGuruId,
                     'rombongan_belajar_id' => request()->rombongan_belajar_id,
                     'akt_pd_id' => request()->akt_pd_id,
                     'tanggal_mulai' => request()->tanggal_mulai,
@@ -361,9 +423,10 @@ class PklController extends Controller
         return response()->json($data);
     }
     public function get_pkl(){
-        $data = PraktikKerjaLapangan::where(function($query){
+        $guruIds = $this->resolvePklGuruIds(request()->guru_id, request()->semester_id, request()->rombongan_belajar_id);
+        $data = PraktikKerjaLapangan::where(function($query) use ($guruIds){
             $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
-            $query->where('guru_id', request()->guru_id);
+            $query->whereIn('guru_id', $guruIds);
         })->orderBy('created_at')->get();
         return $data;
     }
@@ -388,20 +451,21 @@ class PklController extends Controller
         return $data;
     }
     public function get_rapor(){
-        $data = PesertaDidik::select('peserta_didik_id', 'nama', 'nisn', 'photo')->withWhereHas('all_pd_pkl', function($query){
-            $query->withCount(['nilai_pkl' => function($query){
-                $query->whereHas('praktik_kerja_lapangan', function($query){
-                    $query->where('guru_id', request()->guru_id);
+        $guruIds = $this->resolvePklGuruIds(request()->guru_id, request()->semester_id);
+        $data = PesertaDidik::select('peserta_didik_id', 'nama', 'nisn', 'photo')->withWhereHas('all_pd_pkl', function($query) use ($guruIds){
+            $query->withCount(['nilai_pkl' => function($query) use ($guruIds){
+                $query->whereHas('praktik_kerja_lapangan', function($query) use ($guruIds){
+                    $query->whereIn('guru_id', $guruIds);
                     $query->where('semester_id', request()->semester_id);
                 });    
             }]);
-            $query->withWhereHas('praktik_kerja_lapangan', function($query){
-                $query->where('guru_id', request()->guru_id);
+            $query->withWhereHas('praktik_kerja_lapangan', function($query) use ($guruIds){
+                $query->whereIn('guru_id', $guruIds);
                 $query->where('semester_id', request()->semester_id);
             });
-        })->withWhereHas('pd_pkl', function($query){
-            $query->withWhereHas('praktik_kerja_lapangan', function($query){
-                $query->where('guru_id', request()->guru_id);
+        })->withWhereHas('pd_pkl', function($query) use ($guruIds){
+            $query->withWhereHas('praktik_kerja_lapangan', function($query) use ($guruIds){
+                $query->whereIn('guru_id', $guruIds);
                 $query->where('semester_id', request()->semester_id);
             });
         })->with([

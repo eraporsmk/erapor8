@@ -57,9 +57,9 @@ const generateNilai = async () => {
             let getData = response._data
             isAlertDialogVisible.value = true
             notif.value = {
-                color: getData.color,
-                title: getData.title,
-                text: getData.text,
+                color: getData?.color || (response.ok ? 'success' : 'error'),
+                title: getData?.title || (response.ok ? 'Berhasil!' : 'Gagal!'),
+                text: getData?.text || getData?.message || 'Terjadi kesalahan saat memproses permintaan.',
             }
         },
     })
