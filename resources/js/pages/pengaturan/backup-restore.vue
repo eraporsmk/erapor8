@@ -56,7 +56,10 @@ const errors = ref({
 const uploading = ref(false);
 const progress = ref(0);
 const uploadFile = async () => {
+  if (!form.value.zip_file) return;
+  errors.value.zip_file = null;
   uploading.value = true;
+  progress.value = 0;
   const formData = new FormData();
   formData.append("zip_file", form.value.zip_file);
   try {
@@ -70,6 +73,7 @@ const uploadFile = async () => {
       },
     })
   } catch (error) {
+    errors.value.zip_file = error?.data?.errors?.zip_file ?? ['Gagal mengunggah berkas backup.'];
     console.error(error);
   } finally {
     form.value.zip_file = null
