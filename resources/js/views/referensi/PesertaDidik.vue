@@ -155,7 +155,17 @@ watch(() => options.value.searchQuery, () => {
     clearTimeout(tundaCari)
     tundaCari = setTimeout(keHalamanPertama, 400)
 })
-watch(() => [options.value.tingkat, options.value.jurusanSpId, options.value.rombonganBelajarId], keHalamanPertama)
+// Tingkat/jurusan diganti → rombel yang terpilih belum tentu masih cocok, jadi dikosongkan (dulu tetap terkirim
+// walau tak tampil di daftar = filter "tersembunyi", hasil kosong/aneh). Pengosongan memicu watcher ini sekali lagi
+// dan baru saat itulah data dimuat → tetap SATU permintaan.
+watch(() => [options.value.tingkat, options.value.jurusanSpId, options.value.rombonganBelajarId], (baru, lama) => {
+    const indukBerubah = baru[0] !== lama[0] || baru[1] !== lama[1]
+    if (indukBerubah && options.value.rombonganBelajarId) {
+        options.value.rombonganBelajarId = null
+        return
+    }
+    keHalamanPertama()
+})
 watch(
     () => [options.value.page, options.value.itemsPerPage, options.value.sortby, options.value.sortbydesc],
     () => fetchData()
@@ -283,7 +293,7 @@ const dataStatus = ['Anak Kandung', 'Anak Tiri', 'Anak Angkat'];
             <VSpacer />
             <div class="d-flex align-center flex-wrap gap-4">
                 <!-- 👉 Search  -->
-                <AppTextField v-model="options.searchQuery" placeholder="Cari data" style="inline-size: 15.625rem;" />
+                <AppTextField v-model="options.searchQuery" placeholder="Cari nama / NISN / NIS" style="inline-size: 15.625rem;" />
             </div>
         </VCardText>
         <VDivider />

@@ -63,32 +63,16 @@ class PdController extends Controller
             $query->where(function($query) use ($pola){
                 $query->where('nama', 'ILIKE', $pola)
                     ->orWhere('nisn', 'ILIKE', $pola)
+                    ->orWhere('no_induk', 'ILIKE', $pola)
                     ->orWhere('tempat_lahir', 'ILIKE', $pola)
                     ->orWhereHas('agama', function($query) use ($pola){
                         $query->where('nama', 'ILIKE', $pola);
                     });
             });
-        })->when(request()->tingkat, function($query){
-            $query->whereHas('anggota_rombel', function($query){
-                $query->wherehas('rombongan_belajar', function($query){
-                    $query->where('semester_id', request()->semester_id);
-                    $query->where('tingkat', request()->tingkat);
-                });
-            });
-            $query->where($this->kondisi());
-        })->when(request()->jurusan_sp_id, function($query){
-            $query->whereHas('anggota_rombel', function($query){
-                $query->wherehas('rombongan_belajar', function($query){
-                    $query->where('semester_id', request()->semester_id);
-                    $query->where('jurusan_sp_id', request()->jurusan_sp_id);
-                });
-            });
-            $query->where($this->kondisi());
-        })->when(request()->rombongan_belajar_id, function($query){
-            $query->whereHas('anggota_rombel', function($query){
-                $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
-            });
-            $query->where($this->kondisi());
+        })->when(request()->tingkat || request()->jurusan_sp_id || request()->rombongan_belajar_id, function($query){
+            // Tingkat, jurusan & rombel digabung dalam SATU syarat pada rombel reguler (jenis_rombel 1) sekolah+semester ini.
+            // Dulu tiap filter berdiri sendiri & tanpa jenis_rombel → rombel mapel pilihan/ekskul ikut menyaring.
+            $query->whereHas('anggota_rombel.rombongan_belajar', $this->saringRombel());
         })->paginate(request()->per_page);
         // Hash password tidak dikirim ke browser. Tab Password cukup tahu apakah masih password bawaan (dihitung
         // server + cache; dulu bcryptjs di browser per baris per render = halaman berat).
@@ -100,23 +84,35 @@ class PdController extends Controller
                 $pd->user->makeHidden('password');
             }
         });
-        $jurusan_sp = [];
-        $rombel = [];
-        if(request()->tingkat){
-            $jurusan_sp = JurusanSp::select('jurusan_sp_id', 'nama_jurusan_sp')->whereHas('rombongan_belajar', function($query){
-                $query->where('sekolah_id', request()->sekolah_id);
-                $query->where('semester_id', request()->semester_id);
-            })->orderBy('nama_jurusan_sp')->get();
-        }
-        if(request()->jurusan_sp_id){
-            $rombel = RombonganBelajar::select('rombongan_belajar_id', 'nama', 'jurusan_sp_id')->where(function($query){
-                $query->where('tingkat', request()->tingkat);
-                $query->where('jurusan_sp_id', request()->jurusan_sp_id);
-                $query->where('sekolah_id', request()->sekolah_id);
-                $query->where('semester_id', request()->semester_id);
-            })->orderBy('tingkat')->orderBy('nama')->get();
-        }
+        // Pilihan filter SELALU dikirim (dulu jurusan baru muncul setelah tingkat dipilih, rombel baru setelah tingkat
+        // DAN jurusan → kotak Rombel tampak kosong). Jurusan menyempit mengikuti tingkat, rombel mengikuti tingkat+jurusan.
+        $jurusan_sp = JurusanSp::select('jurusan_sp_id', 'nama_jurusan_sp')->whereHas('rombongan_belajar', function($query){
+            $this->rombelSekolah($query);
+            $query->when(request()->tingkat, fn($query) => $query->where('tingkat', request()->tingkat));
+        })->orderBy('nama_jurusan_sp')->get();
+        $rombel = RombonganBelajar::select('rombongan_belajar_id', 'nama', 'jurusan_sp_id', 'tingkat')->where(function($query){
+            $this->rombelSekolah($query);
+            $query->when(request()->tingkat, fn($query) => $query->where('tingkat', request()->tingkat));
+            $query->when(request()->jurusan_sp_id, fn($query) => $query->where('jurusan_sp_id', request()->jurusan_sp_id));
+        })->orderBy('tingkat')->orderBy('nama')->get();
         return response()->json(['status' => 'success', 'data' => $data, 'jurusan_sp' => $jurusan_sp, 'rombel' => $rombel]);
+    }
+    /** Rombel reguler sekolah+semester ini; wali kelas hanya melihat rombelnya sendiri (sama dengan kondisi()). */
+    private function rombelSekolah($query){
+        $query->where('sekolah_id', request()->sekolah_id);
+        $query->where('semester_id', request()->semester_id);
+        $query->where('jenis_rombel', 1);
+        if(auth()->user()->hasRole('wali', request()->periode_aktif)){
+            $query->where('guru_id', auth()->user()->guru_id);
+        }
+    }
+    private function saringRombel(){
+        return function($query){
+            $this->rombelSekolah($query);
+            $query->when(request()->tingkat, fn($query) => $query->where('tingkat', request()->tingkat));
+            $query->when(request()->jurusan_sp_id, fn($query) => $query->where('jurusan_sp_id', request()->jurusan_sp_id));
+            $query->when(request()->rombongan_belajar_id, fn($query) => $query->where('rombongan_belajar.rombongan_belajar_id', request()->rombongan_belajar_id));
+        };
     }
     public function show($id){
         $data = [
