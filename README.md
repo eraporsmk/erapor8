@@ -92,7 +92,7 @@ php artisan db:seed
 
 ## Untuk pengguna windows
 
-- **Cara update dari GitHub ini: lihat [PANDUAN-UPDATE-WINDOWS.md](PANDUAN-UPDATE-WINDOWS.md)**
+- **Cara update dari GitHub ini: lihat [PANDUAN-UPDATE-WINDOWS.md](PANDUAN-UPDATE-WINDOWS.md)** (lewat git) atau [Panduan-Update-eRapor-Windows.docx](Panduan-Update-eRapor-Windows.docx) (lewat ZIP, versi Word)
 
 - Untuk pengguna lama (Path Versi 8). Silahkan download [disini](https://sourceforge.net/projects/erapor8-patch/files/latest/download)
 
