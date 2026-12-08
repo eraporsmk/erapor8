@@ -873,6 +873,14 @@ class SettingController extends Controller
         return response()->json($data);
     }
     public function proses_backup(){
+        // Backup memanggil pg_dump lewat proc_open. Di server yang mematikan proc_open (mis. aaPanel) dulu = error 500.
+        if(!function_exists('proc_open')){
+            return response()->json([
+                'message' => 'Backup dari aplikasi tidak tersedia di server ini',
+                'output' => ['Database sudah dicadangkan otomatis oleh server setiap malam. Hubungi operator/teknisi bila butuh salinan database.'],
+                'exitCode' => 1,
+            ]);
+        }
         Storage::deleteDirectory('app/backup-temp');
         $exitCode = Artisan::call('backup:run --only-db --disable-notifications');
         $output = Artisan::output();

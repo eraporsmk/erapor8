@@ -383,7 +383,10 @@ function keterangan_ukk($n, $lang = 'ID')
     return $predikat;
 }
 function get_current_git_commit( $branch='main' ) {
-  if ( $hash = file_get_contents(base_path(sprintf( '.git/refs/heads/%s', $branch ))) ) {
+  // Folder .git di server dimiliki root (deploy via git pull root) → tak terbaca oleh PHP-FPM. Dulu = error 500
+  // di halaman Cek Pembaharuan; kini dianggap "tidak diketahui".
+  $path = base_path(sprintf( '.git/refs/heads/%s', $branch ));
+  if ( is_readable($path) && $hash = @file_get_contents($path) ) {
     return trim($hash);
   } else {
     return false;
