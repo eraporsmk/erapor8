@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use App\Services\PasswordBawaan;
+use App\Services\DumpPostgres;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Http\Request;
@@ -872,35 +873,51 @@ class SettingController extends Controller
         ];
         return response()->json($data);
     }
+    /**
+     * Backup database. Dua jalur, otomatis:
+     * 1. pg_dump (spatie/laravel-backup) bila PHP boleh menjalankan program (proc_open) dan pg_dump berhasil —
+     *    umumnya Windows/instalasi bawaan.
+     * 2. Selain itu (mis. Linux aaPanel yang mematikan proc_open, atau pg_dump tak ditemukan) → App\Services\DumpPostgres:
+     *    dump SQL lengkap murni PHP, ZIP berformat sama sehingga tampil di daftar backup yang sama.
+     */
     public function proses_backup(){
-        // Backup memanggil pg_dump lewat proc_open. Di server yang mematikan proc_open (mis. aaPanel) dulu = error 500.
-        if(!function_exists('proc_open')){
-            return response()->json([
-                'message' => 'Backup dari aplikasi tidak tersedia di server ini',
-                'output' => ['Database sudah dicadangkan otomatis oleh server setiap malam. Hubungi operator/teknisi bila butuh salinan database.'],
-                'exitCode' => 1,
-            ]);
-        }
         Storage::deleteDirectory('app/backup-temp');
-        $exitCode = Artisan::call('backup:run --only-db --disable-notifications');
-        $output = Artisan::output();
-        $array = Str::of($output)->explode("\r\n")->all();
-        $filteredArray = collect($array)->reject(function ($value) {
-            return Str::contains($value, '#');
-        })->all();
-        $uniqueArray = collect($filteredArray)->unique()->all();
-        $final = array_filter($uniqueArray);
-        if ($exitCode === 0) {
+        $catatan = [];
+        if(function_exists('proc_open')){
+            try {
+                $exitCode = Artisan::call('backup:run --only-db --disable-notifications');
+                $output = Artisan::output();
+                $final = array_filter(collect(Str::of($output)->explode("\r\n")->all())->reject(function ($value) {
+                    return Str::contains($value, '#');
+                })->unique()->all());
+                if ($exitCode === 0) {
+                    return response()->json([
+                        'message' => 'Backup berhasil dijalankan',
+                        'output' => $final,
+                        'exitCode' => $exitCode,
+                    ]);
+                }
+                $catatan[] = 'pg_dump gagal, dialihkan ke backup PHP.';
+            } catch (\Throwable $e) {
+                $catatan[] = 'pg_dump tidak bisa dijalankan, dialihkan ke backup PHP.';
+            }
+        }
+        try {
+            $hasil = app(DumpPostgres::class)->backupZip(storage_path('app/private/'.$this->folder));
             return response()->json([
-                'message' => 'Backup berhasil dijalankan', 
-                'output' => $final,
-                'exitCode' => $exitCode,
+                'message' => 'Backup berhasil dijalankan',
+                'output' => array_merge($catatan, [
+                    'Database: '.$hasil['tabel'].' tabel, '.$hasil['view'].' view, '.number_format($hasil['baris'], 0, ',', '.').' baris data.',
+                    'Berkas: '.basename($hasil['zip']).' ('.number_format($hasil['ukuran'] / 1048576, 1, ',', '.').' MB).',
+                ]),
+                'exitCode' => 0,
             ]);
-        } else {
+        } catch (\Throwable $e) {
+            Log::error('Backup database (PHP) gagal', ['error' => $e->getMessage()]);
             return response()->json([
-                'message' => 'Backup gagal dijalankan', 
-                'output' => $final,
-                'exitCode' => $exitCode,
+                'message' => 'Backup gagal dijalankan',
+                'output' => array_merge($catatan, [$e->getMessage()]),
+                'exitCode' => 1,
             ]);
         }
     }
