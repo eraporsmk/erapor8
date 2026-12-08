@@ -102,6 +102,9 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
             Route::get('/', [PdController::class, 'index']);
             Route::get('/detil/{id}', [PdController::class, 'show']);
             Route::post('/update', [PdController::class, 'update']);
+            Route::get('/foto-info', [PdController::class, 'foto_info']);
+            Route::post('/foto-setelan', [PdController::class, 'foto_setelan']);
+            Route::post('/upload-foto', [PdController::class, 'upload_foto']);
         });
         Route::get('/mata-pelajaran', [ReferensiController::class, 'index']);
         Route::group(['prefix' => 'ekstrakurikuler'], function () {

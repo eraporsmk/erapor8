@@ -1,4 +1,5 @@
 @extends('layouts.cetak')
+@use('App\Services\FotoSiswa')
 @section('content')
     <div class="text-center">
         <h4>KETERANGAN TENTANG DIRI PESERTA DIDIK</h4><br>
@@ -196,9 +197,16 @@
             <td style="width: 15%;padding:5px; vertical-align:middle;" align="center">
                 <table style="border-collapse:collapse; width:20mm;">
                     <tr>
-                        <td style="width:20mm; height:27mm; border:1px solid #000000; text-align:center; vertical-align:middle;">
-                            Pas Foto<br>3 x 4
-                        </td>
+                        {{-- Foto siswa tampil bila Admin menyalakan "Tampilkan foto di rapor" (setting foto_rapor) dan siswa punya foto. --}}
+                        @if ($fotoRapor = (FotoSiswa::tampilDiRapor($pd->sekolah_id) ? FotoSiswa::pathCetak($pd) : null))
+                            <td style="width:20mm; height:27mm; border:1px solid #000000; padding:0;">
+                                <img src="{{ $fotoRapor }}" style="width:20mm; height:27mm;" />
+                            </td>
+                        @else
+                            <td style="width:20mm; height:27mm; border:1px solid #000000; text-align:center; vertical-align:middle;">
+                                Pas Foto<br>3 x 4
+                            </td>
+                        @endif
                     </tr>
                 </table>
             </td>
