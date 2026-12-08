@@ -9,6 +9,7 @@ use App\Models\JurusanSp;
 use App\Models\RombonganBelajar;
 use App\Models\Pekerjaan;
 use App\Models\User;
+use App\Services\PasswordBawaan;
 
 class PdController extends Controller
 {
@@ -52,16 +53,17 @@ class PdController extends Controller
         ])
         ->orderBy(request()->sortby, request()->sortbydesc)
         ->when(request()->q, function($query) {
-            $query->where('nama', 'ILIKE', '%' . request()->q . '%');
-            $query->where($this->kondisi());
-            $query->orWhere('nisn', 'ILIKE', '%' . request()->q . '%');
-            $query->where($this->kondisi());
-            $query->orWhere('tempat_lahir', 'ILIKE', '%' . request()->q . '%');
-            $query->where($this->kondisi());
-            $query->orWhereHas('agama', function($query){
-                $query->where('nama', 'ILIKE', '%' . request()->q . '%');
+            // Dikelompokkan dalam satu kurung: dulu where/orWhere lepas membuat filter tingkat/jurusan/rombel
+            // hanya berlaku pada cabang OR terakhir (hasil cari bocor ke rombel lain).
+            $pola = '%' . request()->q . '%';
+            $query->where(function($query) use ($pola){
+                $query->where('nama', 'ILIKE', $pola)
+                    ->orWhere('nisn', 'ILIKE', $pola)
+                    ->orWhere('tempat_lahir', 'ILIKE', $pola)
+                    ->orWhereHas('agama', function($query) use ($pola){
+                        $query->where('nama', 'ILIKE', $pola);
+                    });
             });
-            $query->where($this->kondisi());
         })->when(request()->tingkat, function($query){
             $query->whereHas('anggota_rombel', function($query){
                 $query->wherehas('rombongan_belajar', function($query){
@@ -84,6 +86,16 @@ class PdController extends Controller
             });
             $query->where($this->kondisi());
         })->paginate(request()->per_page);
+        // Hash password tidak dikirim ke browser. Tab Password cukup tahu apakah masih password bawaan (dihitung
+        // server + cache; dulu bcryptjs di browser per baris per render = halaman berat).
+        $data->getCollection()->each(function($pd){
+            if($pd->user){
+                if(request()->status == 'password'){
+                    $pd->user->password_bawaan = PasswordBawaan::cek($pd->user->password, $pd->user->default_password);
+                }
+                $pd->user->makeHidden('password');
+            }
+        });
         $jurusan_sp = [];
         $rombel = [];
         if(request()->tingkat){

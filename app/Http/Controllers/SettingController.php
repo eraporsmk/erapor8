@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
+use App\Services\PasswordBawaan;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Http\Request;
@@ -454,21 +455,9 @@ class SettingController extends Controller
         $roles = Role::whereNotIn('id', [1,2,6])->get();
         return response()->json(['status' => 'success', 'data' => $data, 'roles' => $roles]);
     }
-    /**
-     * Apakah password pengguna masih password bawaan (default_password). bcrypt sengaja lambat (±50 ms),
-     * jadi hasilnya di-cache per pasangan hash+bawaan — ganti password = hash baru = kunci cache baru.
-     */
+    /** Lihat App\Services\PasswordBawaan (dipakai juga /referensi/peserta-didik). */
     private function passwordBawaan(?string $hash, ?string $bawaan): bool {
-        if (!$hash || !$bawaan) {
-            return false;
-        }
-        return Cache::remember('pengguna:password-bawaan:' . sha1($hash . '|' . $bawaan), now()->addDays(30), function () use ($hash, $bawaan) {
-            try {
-                return Hash::check($bawaan, $hash);
-            } catch (\Throwable $e) {
-                return false;
-            }
-        });
+        return PasswordBawaan::cek($hash, $bawaan);
     }
     /**
      * Admin masuk sebagai guru (dari /pengaturan/pengguna) tanpa tahu password guru.
