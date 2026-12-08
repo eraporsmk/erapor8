@@ -830,9 +830,11 @@ function simpan_pembelajaran($data){
                 'deleted_at' => NULL,
             ]
         );
-        foreach($data->sub_mapel as $sup){
-            simpan_pembelajaran($sup);
-        }    
+        if (!empty($data->sub_mapel) && is_iterable($data->sub_mapel)) {
+            foreach($data->sub_mapel as $sup){
+                simpan_pembelajaran($sup);
+            }
+        }
     }
 }
 function simpan_anggota_rombel($data, $deleted_at){
