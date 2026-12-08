@@ -308,7 +308,8 @@ const savePembelajaran = async () => {
             :dialog-title="dialogTitle" v-model:listData="pembelajaran" v-model:form="form" :list-guru="guru"
             :list-kelompok="kelompok" @save="savePembelajaran" @refresh="reFecthData" />
         <AnggotaRombelDialog v-model:isDialogVisible="showAnggota" v-model:isLoading="isLoading"
-            :dialog-title="dialogTitle" v-model:listData="anggotaRombel" @refresh="reFecthAnggota" />
+            :dialog-title="dialogTitle" v-model:listData="anggotaRombel" :jenis-rombel="props.jenisRombel"
+            @refresh="reFecthAnggota" />
         <ConfirmDialog v-model:isDialogVisible="isConfirmDialogVisible" v-model:isNotifVisible="isAlertDialogVisible"
             :confirmation-question="`Hapus rombel ${deletedNama}?`"
             confirmation-text="Rombel yang sudah memiliki nilai tidak bisa dihapus. Bila rombel ini masih ada di Dapodik, sinkron berikutnya akan memunculkannya lagi."
