@@ -54,6 +54,30 @@ const notify = () => {
   });
 }
 const loadingButton = ref(false)
+const googleOAuthEnabled = ref(false)
+const loadingGoogle = ref(false)
+
+const applyAuthSession = async (res) => {
+  const { accessToken, userData, sekolah, semester, userAbility, roles } = res;
+  namaUser.value = userData.name
+  useCookie("userAbilityRules").value = userAbility;
+  ability.update(userAbility);
+  useCookie("userData").value = userData;
+  useCookie("accessToken").value = accessToken;
+  useCookie("sekolah").value = sekolah;
+  useCookie("semester").value = semester;
+  useCookie("roles").value = roles;
+  useCookie("profilePhotoPath").value = userData.profile_photo_path;
+  role.value = roles.join(', ')
+  loadingButton.value = false
+  loadingGoogle.value = false
+  await nextTick(() => {
+    router.replace(route.query.to ? String(route.query.to) : "/").then(() => {
+      notify()
+    });
+  });
+}
+
 const login = async () => {
   loadingButton.value = true
   try {
@@ -69,26 +93,33 @@ const login = async () => {
         loadingButton.value = false
       },
     });
-
-    const { accessToken, userData, sekolah, semester, userAbility, roles } = res;
-    namaUser.value = userData.name
-    useCookie("userAbilityRules").value = userAbility;
-    ability.update(userAbility);
-    useCookie("userData").value = userData;
-    useCookie("accessToken").value = accessToken;
-    useCookie("sekolah").value = sekolah;
-    useCookie("semester").value = semester;
-    useCookie("roles").value = roles;
-    useCookie("profilePhotoPath").value = userData.profile_photo_path;
-    role.value = roles.join(', ')
-    loadingButton.value = false
-    await nextTick(() => {
-      router.replace(route.query.to ? String(route.query.to) : "/").then(() => {
-        notify()
-      });
-    });
+    await applyAuthSession(res);
   } catch (err) {
     console.error(err);
+  }
+};
+
+const loginWithGoogle = () => {
+  loadingGoogle.value = true
+  const sem = form.value.semester_id ? encodeURIComponent(form.value.semester_id) : ''
+  window.location.href = `/auth/google/redirect?semester_id=${sem}`
+};
+
+const exchangeGoogleCode = async (code) => {
+  loadingGoogle.value = true
+  try {
+    const res = await $api("/auth/google/exchange", {
+      method: "POST",
+      body: { code },
+      onResponseError({ response }) {
+        toast.error(response._data?.message || 'Login belajar.id gagal.')
+        loadingGoogle.value = false
+      },
+    });
+    await applyAuthSession(res);
+  } catch (err) {
+    console.error(err);
+    loadingGoogle.value = false
   }
 };
 
@@ -103,6 +134,17 @@ const data_semester = ref([])
 const bgLogin = ref()
 onMounted(async () => {
   await fetchData();
+  if (route.query.oauth_error) {
+    toast.error(String(route.query.oauth_error), {
+      autoClose: 6000,
+      position: toast.POSITION.TOP_RIGHT,
+    });
+    router.replace({ query: {} });
+  } else if (route.query.oauth_code) {
+    const code = String(route.query.oauth_code);
+    router.replace({ query: {} });
+    await exchangeGoogleCode(code);
+  }
 });
 const fetchData = async () => {
   try {
@@ -111,6 +153,7 @@ const fetchData = async () => {
     data_semester.value = getData.semester
     form.value.semester_id = getData.semester_id
     allowRegister.value = getData.allowRegister
+    googleOAuthEnabled.value = Boolean(getData.googleOAuthEnabled)
     if (!getData.sekolah) {
       allowRegister.value = true
     }
@@ -180,6 +223,18 @@ const fetchData = async () => {
                 </div>
 
                 <VBtn block type="submit" :loading="loadingButton" :disabled="loadingButton"> Login </VBtn>
+
+                <template v-if="googleOAuthEnabled">
+                  <div class="d-flex align-center my-4">
+                    <VDivider />
+                    <span class="mx-3 text-caption text-disabled">atau</span>
+                    <VDivider />
+                  </div>
+                  <VBtn block variant="outlined" color="primary" prepend-icon="tabler-brand-google"
+                    :loading="loadingGoogle" :disabled="loadingGoogle" @click="loginWithGoogle">
+                    Login dengan akun belajar.id
+                  </VBtn>
+                </template>
               </VCol>
               <VCol cols="12" class="text-center" v-if="allowRegister">
                 <span>Pengguna Baru?</span>
