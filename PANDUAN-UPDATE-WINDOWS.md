@@ -20,6 +20,8 @@ git pull origin main
 php artisan app:update
 ```
 
+   `php artisan app:update` sudah termasuk **migrate** (perubahan tabel database) dan bersih-bersih cache, jadi tidak
+   perlu menjalankan `php artisan migrate` sendiri. Tunggu sampai muncul kembali `C:\eRaporSMK\dataweb>`.
 3. Buka e-Rapor di browser, tekan **Ctrl + F5**.
 
 Selesai. Lakukan langkah 1–2 setiap kali ada pembaruan.
