@@ -483,13 +483,23 @@ class SettingController extends Controller
             $update = $user->save();
         }
         if(request()->aksi == 'update-email-belajar'){
+            request()->validate([
+                'email_belajar' => [
+                    'nullable',
+                    'email',
+                    \Illuminate\Validation\Rule::unique('users', 'email_belajar')->ignore($user->user_id, 'user_id'),
+                ],
+            ], [
+                'email_belajar.email' => 'Format email belajar.id tidak valid.',
+                'email_belajar.unique' => 'Email belajar.id ini sudah digunakan oleh pengguna lain.',
+            ]);
             $text_success = 'Email belajar.id pengguna berhasil diperbarui';
             $text_failed = 'Email belajar.id pengguna gagal diperbarui.';
             $emailBelajar = request()->email_belajar ? strtolower(trim(request()->email_belajar)) : null;
-            $user->email_belajar = $emailBelajar;
-            if (!$emailBelajar) {
+            if ($user->email_belajar !== $emailBelajar) {
                 $user->google_id = null;
             }
+            $user->email_belajar = $emailBelajar;
             $update = $user->save();
         }
         if($update){

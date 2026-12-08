@@ -210,4 +210,33 @@ class SocialAuthTest extends TestCase
         $location = $response->headers->get('Location');
         $this->assertStringContainsString('/login?oauth_error=', $location);
     }
+
+    public function test_admin_can_update_user_email_belajar_via_setting_endpoint(): void
+    {
+        $sekolah = Sekolah::first();
+        $admin = User::create([
+            'name' => 'Admin Test',
+            'email' => 'admin.test@smk.sch.id',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+        $guru = User::create([
+            'name' => 'Guru Target',
+            'email' => 'guru.target@gmail.com',
+            'password' => Hash::make('secret123'),
+            'sekolah_id' => $sekolah?->sekolah_id,
+            'last_sync' => now(),
+        ]);
+
+        $response = $this->actingAs($admin)->postJson('/api/setting/update-user', [
+            'aksi' => 'update-email-belajar',
+            'user_id' => $guru->user_id,
+            'email_belajar' => 'Guru.Target@guru.smk.belajar.id',
+        ]);
+
+        $response->assertStatus(200);
+        $response->assertJsonPath('color', 'success');
+        $this->assertEquals('guru.target@guru.smk.belajar.id', $guru->fresh()->email_belajar);
+    }
 }
