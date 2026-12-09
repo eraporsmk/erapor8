@@ -74,23 +74,26 @@ class AuthController extends Controller
     }
     public function login(Request $request)
     {
-        $login = request()->input('email');
-        $field = filter_var($login, FILTER_VALIDATE_EMAIL) ? 'email' : 'username';
-        $namaField = filter_var($login, FILTER_VALIDATE_EMAIL) ? 'Email' : 'Username';
-        request()->merge([$field => $login]);
+        // Isian login bertuliskan "Email/NUPTK/NISN". Dulu selain email dicari di kolom `username` yang TIDAK ADA di
+        // tabel users → SQL error 500 setiap siswa/guru login memakai NISN/NUPTK. Kini: email → email, selain itu
+        // NISN bila terdaftar, jika tidak NUPTK. Galat tetap di kunci `email` agar tampil di bawah isian login.
+        $login = trim((string) request()->input('email'));
+        $pakaiEmail = filter_var($login, FILTER_VALIDATE_EMAIL) !== false;
+        $field = $pakaiEmail ? 'email' : (User::where('nisn', $login)->exists() ? 'nisn' : 'nuptk');
+        request()->merge(['email' => $login]);
         $request->validate(
             [
-                $field => 'required|string|exists:users,'.$field ,
+                'email' => ['required', 'string', Rule::exists('users', $field)],
                 'password' => 'required|string',
                 'remember_me' => 'boolean'
             ],
             [
-                $field.'.required' => $namaField.' tidak boleh kosong',
-                $field.'.exists' => $namaField.' tidak terdaftar',
+                'email.required' => 'Email/NUPTK/NISN tidak boleh kosong',
+                'email.exists' => $pakaiEmail ? 'Email tidak terdaftar' : 'NISN/NUPTK tidak terdaftar',
                 'password.required' => 'Password tidak boleh kosong'
             ]
         );
-        $credentials = request([$field,'password']);
+        $credentials = [$field => $login, 'password' => request()->input('password')];
         if(!Auth::attempt($credentials)){
             return response()->json([
                 'user' => NULL,
@@ -118,7 +121,7 @@ class AuthController extends Controller
             ],
         ]);
     }
-    private function loggedUser($user){
+    public function loggedUser($user){
         $semester = Semester::find(request()->semester_id);
         $team = Team::updateOrCreate([
             'name' => $semester->nama,

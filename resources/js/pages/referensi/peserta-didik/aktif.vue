@@ -7,7 +7,10 @@ definePage({
     title: 'Peserta Didik Aktif',
   },
 })
+// Setelah foto ZIP terpasang, tabel dimuat ulang supaya avatar baru langsung tampil.
+const muatUlang = ref(0)
 </script>
 <template>
-  <PesertaDidik :status="'aktif'" :title-card="'Peserta Didik Aktif'" />
+  <FotoSiswaPanel v-if="$can('read', 'Administrator')" @diperbarui="muatUlang++" />
+  <PesertaDidik :key="muatUlang" :status="'aktif'" :title-card="'Peserta Didik Aktif'" />
 </template>

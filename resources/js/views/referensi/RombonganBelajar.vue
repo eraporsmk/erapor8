@@ -169,6 +169,46 @@ const reFecthAnggota = async () => {
     getAnggota(rombonganBelajarId.value)
 }
 const isSnackbarVisible = ref(false)
+// Hapus rombel Matpel Pilihan (mis. rombel ganda hasil sinkron Dapodik). Server menolak bila bukan admin,
+// bukan matpel pilihan, atau sudah ada nilai — pesannya tampil di dialog notifikasi.
+const isConfirmDialogVisible = ref(false)
+const isAlertDialogVisible = ref(false)
+const notif = ref({
+    color: null,
+    title: null,
+    text: null,
+})
+const deletedId = ref()
+const deletedNama = ref('')
+const hapus = (item) => {
+    deletedId.value = item.rombongan_belajar_id
+    deletedNama.value = item.nama
+    isConfirmDialogVisible.value = true
+}
+const confirmDelete = async () => {
+    try {
+        await $api('/referensi/rombongan-belajar/hapus', {
+            method: 'POST',
+            body: {
+                rombongan_belajar_id: deletedId.value,
+                semester_id: $semester.semester_id,
+            },
+            onResponse({ response }) {
+                notif.value = response._data?.color ? response._data : {
+                    color: 'error',
+                    title: 'Gagal!',
+                    text: 'Rombel gagal dihapus (kode ' + response.status + ').',
+                }
+                isAlertDialogVisible.value = true
+            },
+        })
+    } catch (error) {
+        console.error(error)
+    }
+}
+const confirmClose = async () => {
+    await fetchData()
+}
 const savePembelajaran = async () => {
     await $api('/referensi/rombongan-belajar/simpan-pembelajaran', {
         method: 'POST',
@@ -248,6 +288,12 @@ const savePembelajaran = async () => {
                                 </template>
                                 <VListItemTitle>Pembelajaran</VListItemTitle>
                             </VListItem>
+                            <VListItem v-if="props.jenisRombel === 16" @click="hapus(item)">
+                                <template #prepend>
+                                    <VIcon icon="tabler-trash" color="error" />
+                                </template>
+                                <VListItemTitle class="text-error">Hapus</VListItemTitle>
+                            </VListItem>
                         </VList>
                     </VMenu>
                 </VBtn>
@@ -262,7 +308,13 @@ const savePembelajaran = async () => {
             :dialog-title="dialogTitle" v-model:listData="pembelajaran" v-model:form="form" :list-guru="guru"
             :list-kelompok="kelompok" @save="savePembelajaran" @refresh="reFecthData" />
         <AnggotaRombelDialog v-model:isDialogVisible="showAnggota" v-model:isLoading="isLoading"
-            :dialog-title="dialogTitle" v-model:listData="anggotaRombel" @refresh="reFecthAnggota" />
+            :dialog-title="dialogTitle" v-model:listData="anggotaRombel" :jenis-rombel="props.jenisRombel"
+            @refresh="reFecthAnggota" />
+        <ConfirmDialog v-model:isDialogVisible="isConfirmDialogVisible" v-model:isNotifVisible="isAlertDialogVisible"
+            :confirmation-question="`Hapus rombel ${deletedNama}?`"
+            confirmation-text="Rombel yang sudah memiliki nilai tidak bisa dihapus. Bila rombel ini masih ada di Dapodik, sinkron berikutnya akan memunculkannya lagi."
+            :confirm-color="notif.color" :confirm-title="notif.title" :confirm-msg="notif.text" @confirm="confirmDelete"
+            @close="confirmClose" />
         <VSnackbar v-model="isSnackbarVisible" color="success" :location="snackBarLocaltion">
             {{ snackBarText }}
         </VSnackbar>

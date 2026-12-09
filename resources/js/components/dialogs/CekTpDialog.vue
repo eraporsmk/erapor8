@@ -41,7 +41,9 @@ const deleteData = () => {
 const ada = ref(true)
 watch(props, () => {
   if (props.isDialogVisible) {
-    const jumlah = props.tpNilai + props.nilaiTp + props.tpMapel + props.tpPkl
+    // Mapping Rombel (tp_mapel) TIDAK mengunci hapus: baris mapping ikut terhapus lewat FK ON DELETE CASCADE.
+    // Dulu ikut dihitung, sehingga TP hasil impor (selalu otomatis ter-mapping) tak pernah bisa dihapus.
+    const jumlah = props.tpNilai + props.nilaiTp + props.tpPkl
     ada.value = jumlah > 0 ? true : false
   }
 })
@@ -85,6 +87,14 @@ watch(props, () => {
                 </tbody>
             </VTable>
 
+            <VCardText class="pt-4 pb-0 text-body-2">
+                <template v-if="ada">
+                    TP ini sudah dipakai di Nilai / Capaian Kompetensi / Rencana PKL, jadi tidak bisa dihapus.
+                </template>
+                <template v-else-if="props.tpMapel > 0">
+                    Mapping Rombel ({{ props.tpMapel }}) akan ikut terhapus.
+                </template>
+            </VCardText>
             <VCardText class="d-flex justify-end flex-wrap gap-3 pt-5 overflow-visible">
                 <VBtn color="secondary" variant="tonal" @click="updateModelValue(false)">
                     Batal

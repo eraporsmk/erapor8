@@ -294,7 +294,7 @@ const reFectDetil = async () => [
       </VCard>
     </VDialog>
     <AnggotaRombelDialog v-model:isDialogVisible="showAnggota" v-model:isLoading="isLoading" :dialog-title="dialogTitle"
-      v-model:listData="anggotaRombel" @refresh="reFecthAnggota" @close="reFectDetil" />
+      v-model:listData="anggotaRombel" rombel-asal @refresh="reFecthAnggota" @close="reFectDetil" />
   </section>
 </template>
 <style lang="scss">

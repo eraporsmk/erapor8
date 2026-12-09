@@ -204,9 +204,11 @@ class MonitoringController extends Controller
         $data = RombonganBelajar::where(function($query){
             $query->where('semester_id', request()->semester_id);
             $query->where('sekolah_id', request()->sekolah_id);
-            $query->where('tingkat', request()->tingkat);
             $query->where('jenis_rombel', 1);
-        })->orderBy('nama')->get();
+        })
+        // Tanpa tingkat (halaman Admin "Cetak Rapor Kelas") = semua rombel reguler.
+        ->when(request()->tingkat, fn($query) => $query->where('tingkat', request()->tingkat))
+        ->orderBy('tingkat')->orderBy('nama')->get();
         return $data;
     }
     private function get_siswa(){

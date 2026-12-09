@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Models\MataPelajaran;
 use App\Models\Ekstrakurikuler;
@@ -119,7 +120,9 @@ class ReferensiController extends Controller
                 $query->where('jenis_rombel', 1);
                 $query->where('rombongan_belajar.semester_id', request()->semester_id);
             }
-        ])->orderByRaw('LOWER(nama) ASC')->get();
+        ])->orderByRaw('LOWER(nama) ASC')->get()->sort(function($a, $b){
+            return strnatcasecmp($a->kelas?->nama ?? '~', $b->kelas?->nama ?? '~') ?: strnatcasecmp($a->nama, $b->nama);
+        })->values();
         return response()->json($data);
     }
     private function kondisiPembelajaranPenilaian(){
@@ -964,6 +967,25 @@ class ReferensiController extends Controller
     }
     public function hapus_tp(){
         $find = TujuanPembelajaran::find(request()->tp_id);
+        if(!$find){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Data Tujuan Pembelajaran tidak ditemukan!',
+            ]);
+        }
+        // Mapping rombel (tp_mapel) boleh ikut terhapus (FK CASCADE), tapi TP yang sudah punya
+        // nilai / capaian kompetensi / rencana PKL tetap ditolak agar nilai siswa tidak hilang.
+        $dipakai = NilaiTp::where('tp_id', $find->tp_id)->count()
+            + TpNilai::where('tp_id', $find->tp_id)->count()
+            + TpPkl::where('tp_id', $find->tp_id)->count();
+        if($dipakai){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Tujuan Pembelajaran sudah dipakai di Nilai / Capaian Kompetensi / Rencana PKL, tidak bisa dihapus.',
+            ]);
+        }
         if($find->delete()){
             $data = [
                 'color' => 'success',
@@ -1080,12 +1102,28 @@ class ReferensiController extends Controller
             );
             $file_path = request()->template_excel->store('files', 'public');
             $id = (request()->cp_id) ?? request()->kompetensi_dasar_id;
-            Excel::import(new TemplateTp(request()->pembelajaran_id, request()->mata_pelajaran_id, $id), storage_path('/app/public/'.$file_path));
-            Storage::disk('public')->delete($file_path);
+            // TemplateTp menolak (422 di kolom template_excel) berkas yang bukan template TP / berisi NISN / nama siswa.
+            // Error lain dikembalikan sebagai pesan jelas (bukan 500 polos yang tampil sebagai modal kosong).
+            $import = new TemplateTp(request()->pembelajaran_id, request()->mata_pelajaran_id, $id, request()->rombongan_belajar_id);
+            try {
+                Excel::import($import, storage_path('/app/public/'.$file_path));
+            } catch (ValidationException $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                report($e);
+                return response()->json([
+                    'color' => 'error',
+                    'title' => 'Gagal!',
+                    'text' => 'Template TP gagal diproses. Pastikan berkas adalah Template TP (.xlsx) yang diunduh dari halaman ini dan belum diubah susunannya. Detail: '.Str::limit($e->getMessage(), 200),
+                ], 500);
+            } finally {
+                Storage::disk('public')->delete($file_path);
+            }
             $data = [
+                'color' => 'success',
                 'icon' => 'success',
                 'title' => 'Berhasil!',
-                'text' => 'Data Tujuan Pembelajaran (TP) berhasil disimpan!',
+                'text' => $import->jumlah.' Tujuan Pembelajaran (TP) berhasil disimpan dari template.',
                 'file_path' => $file_path,
             ];
         } else {
