@@ -19,6 +19,8 @@ use ZipArchive;
  * - Tampil/tidaknya foto di rapor: setting `foto_rapor` ('1' / '0') per sekolah, diatur Admin.
  * - Ukuran & letak kotak foto di cover: setting `foto_cover` (JSON lebar/tinggi/x/y dalam mm) per sekolah, diatur Admin di
  *   Pengaturan Umum. Lihat aturCover() & tataCover().
+ * - Transkrip nilai: setting `transkrip_foto` (tampil/tidak, bawaan mati) & `transkrip_foto_atur` (JSON mm) per sekolah.
+ *   Menyala tetapi siswa belum berfoto → kotak kosong "Pas Foto 3 x 4". Lihat tataTranskrip().
  */
 class FotoSiswa
 {
@@ -57,17 +59,7 @@ class FotoSiswa
     /** Bulatkan ke 0,5 mm & paksa masuk batas; nilai yang tidak ada / bukan angka = bawaan. */
     public static function rapikanCover(array $isi): array
     {
-        $hasil = [];
-        foreach (['lebar', 'tinggi'] as $k) {
-            $v = is_numeric($isi[$k] ?? null) ? round($isi[$k] * 2) / 2 : self::COVER_BAWAAN[$k];
-            $hasil[$k] = min(max($v, self::COVER_BATAS[$k][0]), self::COVER_BATAS[$k][1]);
-        }
-        $batas = self::batasCover($hasil['lebar']);
-        foreach (['x', 'y'] as $k) {
-            $v = is_numeric($isi[$k] ?? null) ? round($isi[$k] * 2) / 2 : self::COVER_BAWAAN[$k];
-            $hasil[$k] = min(max($v, $batas[$k][0]), $batas[$k][1]);
-        }
-        return $hasil;
+        return self::rapikan($isi, self::COVER_BAWAAN, self::COVER_BATAS, [self::class, 'batasCover']);
     }
 
     /**
@@ -102,6 +94,88 @@ class FotoSiswa
             // tulisan di kotak kosong, mis. "3 x 4" (cm)
             'label' => str_replace('.', ',', ($c['lebar'] / 10) . ' x ' . ($c['tinggi'] / 10)),
         ];
+    }
+
+    /** Kotak foto transkrip bawaan: 3 x 4 cm, rapat kanan ke blok tanda tangan (celah 8 mm). */
+    public const TRANSKRIP_BAWAAN = ['lebar' => 30, 'tinggi' => 40, 'x' => 0, 'y' => 0];
+    public const TRANSKRIP_BATAS = ['lebar' => [20, 45], 'tinggi' => [25, 60], 'x' => [-70, 6], 'y' => [-3, 30]];
+    // Baris tanda tangan transkrip: kolom TTD 42% lebar isi (A4 180 mm → 75,6 mm), jarak dari catatan di atasnya 10pt.
+    private const TRANSKRIP_TTD = 0.42;
+    private const TRANSKRIP_CELAH = 8.0;
+    private const TRANSKRIP_JARAK_ATAS = 3.5;
+
+    /** Foto di transkrip nilai: setting `transkrip_foto` ('1' / '0') per sekolah, bawaan mati. */
+    public static function tampilDiTranskrip($sekolah_id): bool
+    {
+        return get_setting('transkrip_foto', $sekolah_id) === '1';
+    }
+
+    /** Batas geser kiri transkrip (dihitung dari kertas A4 yang tersempit, jadi aman juga untuk F4). */
+    public static function batasTranskrip(float $lebar): array
+    {
+        $batas = self::TRANSKRIP_BATAS;
+        $ruangKiri = self::COVER_ISI * (1 - self::TRANSKRIP_TTD) - self::TRANSKRIP_CELAH - $lebar - 2;
+        $batas['x'][0] = max($batas['x'][0], -floor($ruangKiri));
+        return $batas;
+    }
+
+    /** Ukuran & geser kotak foto transkrip sekolah ini (setting `transkrip_foto_atur`, JSON mm). */
+    public static function aturTranskrip($sekolah_id): array
+    {
+        $isi = json_decode((string) get_setting('transkrip_foto_atur', $sekolah_id), true);
+        return self::rapikanTranskrip(is_array($isi) ? $isi : []);
+    }
+
+    public static function rapikanTranskrip(array $isi): array
+    {
+        return self::rapikan($isi, self::TRANSKRIP_BAWAAN, self::TRANSKRIP_BATAS, [self::class, 'batasTranskrip']);
+    }
+
+    /**
+     * Angka siap pakai untuk baris foto + TTD di cetak/transkrip_nilai, atau null bila foto dimatikan.
+     * Tabel: kolom kosong | kolom foto (rata kanan) | kolom TTD 42%. Seperti cover, geser dibuat dengan lebar kolom &
+     * padding (mPDF mengabaikan margin negatif); geser ke atas memperkecil jarak baris, TTD diberi padding agar tetap.
+     *
+     * @param  float  $isi  lebar isi halaman (mm): A4 180, F4 185
+     */
+    public static function tataTranskrip($sekolah_id, float $isi = 180.0): ?array
+    {
+        if (!self::tampilDiTranskrip($sekolah_id)) {
+            return null;
+        }
+        $c = self::aturTranskrip($sekolah_id);
+        $celah = self::TRANSKRIP_CELAH - $c['x'];
+        $kolomFoto = $c['lebar'] + $celah + 1; // +1 mm kelonggaran garis kotak (lihat tataCover)
+        $naik = max(0, -$c['y']);
+        $persen = fn ($mm) => round($mm / $isi * 100, 3);
+        return [
+            'lebar' => $c['lebar'],
+            'tinggi' => $c['tinggi'],
+            'jarak_atas' => self::TRANSKRIP_JARAK_ATAS - $naik,
+            'kiri' => $persen($isi * (1 - self::TRANSKRIP_TTD) - $kolomFoto),
+            'kolom_foto' => $persen($kolomFoto),
+            'ttd' => self::TRANSKRIP_TTD * 100,
+            'celah' => $celah,
+            'foto_atas' => max(0, $c['y']),
+            'ttd_atas' => $naik,
+            'label' => str_replace('.', ',', ($c['lebar'] / 10) . ' x ' . ($c['tinggi'] / 10)),
+        ];
+    }
+
+    /** Bulatkan ke 0,5 mm & paksa masuk batas; batas geser x bergantung lebar ($batasFn). */
+    private static function rapikan(array $isi, array $bawaan, array $batasUkuran, callable $batasFn): array
+    {
+        $hasil = [];
+        foreach (['lebar', 'tinggi'] as $k) {
+            $v = is_numeric($isi[$k] ?? null) ? round($isi[$k] * 2) / 2 : $bawaan[$k];
+            $hasil[$k] = min(max($v, $batasUkuran[$k][0]), $batasUkuran[$k][1]);
+        }
+        $batas = $batasFn($hasil['lebar']);
+        foreach (['x', 'y'] as $k) {
+            $v = is_numeric($isi[$k] ?? null) ? round($isi[$k] * 2) / 2 : $bawaan[$k];
+            $hasil[$k] = min(max($v, $batas[$k][0]), $batas[$k][1]);
+        }
+        return $hasil;
     }
 
     public static function tampilDiRapor($sekolah_id): bool

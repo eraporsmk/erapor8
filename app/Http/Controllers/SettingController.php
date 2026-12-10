@@ -100,6 +100,11 @@ class SettingController extends Controller
                 'foto_cover_bawaan' => FotoSiswa::COVER_BAWAAN,
                 'foto_cover_batas' => FotoSiswa::COVER_BATAS,
                 'contoh_cover' => $this->contohCover(request()->sekolah_id, request()->semester_id),
+                // Pas foto di transkrip nilai: bawaan mati
+                'transkrip_foto' => FotoSiswa::tampilDiTranskrip(request()->sekolah_id),
+                'transkrip_foto_atur' => FotoSiswa::aturTranskrip(request()->sekolah_id),
+                'transkrip_foto_bawaan' => FotoSiswa::TRANSKRIP_BAWAAN,
+                'transkrip_foto_batas' => FotoSiswa::TRANSKRIP_BATAS,
                 'data_guru' => Ptk::where(function($query) use ($jenis_ptk){
                     $query->where('sekolah_id', request()->sekolah_id);
                     $query->whereIn('jenis_ptk_id', $jenis_ptk);
@@ -338,6 +343,7 @@ class SettingController extends Controller
         // Togel tanda tangan (per sekolah, tanpa semester): '1' = tampil, '0' = tidak.
         // ttd_kepsek_cover & ttd_walas_rapor bawaan menyala; pindah_* (Keterangan Pindah Sekolah) bawaan mati.
         $this->simpanFotoCover($request);
+        $this->simpanFotoTranskrip($request);
         foreach(['ttd_kepsek_cover', 'ttd_walas_rapor', 'pindah_ttd_kepsek', 'pindah_nama_kepsek'] as $kunci){
             if($request->has($kunci)){
                 Setting::updateOrCreate(
@@ -451,8 +457,8 @@ class SettingController extends Controller
         return response()->json($hasil);
     }
     /**
-     * POST api/setting/foto-cover — simpan ukuran/geser pas foto cover (+ tampil/tidak) saja, dipakai tombol
-     * "Simpan & Pratinjau PDF" di Pengaturan Umum (tombol Simpan utama juga menyimpannya lewat update()).
+     * POST api/setting/foto-cover — simpan ukuran/geser pas foto (+ tampil/tidak) cover dan/atau transkrip saja, dipakai
+     * tombol "Simpan & Pratinjau PDF" di Pengaturan Umum (tombol Simpan utama juga menyimpannya lewat update()).
      */
     public function foto_cover(Request $request){
         $semester = Semester::find($request->semester_id);
@@ -462,22 +468,32 @@ class SettingController extends Controller
         return response()->json([
             'color' => 'success', 'title' => 'Berhasil!', 'text' => 'Ukuran & posisi pas foto disimpan.',
             'foto_cover' => $this->simpanFotoCover($request),
+            'transkrip_foto_atur' => $this->simpanFotoTranskrip($request),
         ]);
     }
     /** Simpan setting foto_cover (JSON mm, dirapikan ke batas) & foto_rapor bila dikirim. Mengembalikan nilai tersimpan. */
     private function simpanFotoCover(Request $request): ?array
     {
-        if($request->has('foto_rapor')){
-            Setting::updateOrCreate(['key' => 'foto_rapor', 'sekolah_id' => $request->sekolah_id], ['value' => $request->boolean('foto_rapor') ? '1' : '0']);
+        return $this->simpanFoto($request, 'foto_rapor', 'foto_cover', [FotoSiswa::class, 'rapikanCover']);
+    }
+    /** Sama untuk transkrip nilai: transkrip_foto (tampil/tidak) & transkrip_foto_atur (JSON mm). */
+    private function simpanFotoTranskrip(Request $request): ?array
+    {
+        return $this->simpanFoto($request, 'transkrip_foto', 'transkrip_foto_atur', [FotoSiswa::class, 'rapikanTranskrip']);
+    }
+    private function simpanFoto(Request $request, string $kunciTampil, string $kunciAtur, callable $rapikan): ?array
+    {
+        if($request->has($kunciTampil)){
+            Setting::updateOrCreate(['key' => $kunciTampil, 'sekolah_id' => $request->sekolah_id], ['value' => $request->boolean($kunciTampil) ? '1' : '0']);
         }
-        if(!$request->filled('foto_cover')){
+        if(!$request->filled($kunciAtur)){
             return null;
         }
-        $isi = $request->foto_cover;
+        $isi = $request->{$kunciAtur};
         $isi = is_array($isi) ? $isi : json_decode((string) $isi, true);
-        $cover = FotoSiswa::rapikanCover(is_array($isi) ? $isi : []);
-        Setting::updateOrCreate(['key' => 'foto_cover', 'sekolah_id' => $request->sekolah_id], ['value' => json_encode($cover)]);
-        return $cover;
+        $atur = $rapikan(is_array($isi) ? $isi : []);
+        Setting::updateOrCreate(['key' => $kunciAtur, 'sekolah_id' => $request->sekolah_id], ['value' => json_encode($atur)]);
+        return $atur;
     }
     /** Siswa contoh untuk pratinjau cover: utamakan yang sudah berfoto. */
     private function contohCover(?string $sekolahId, ?string $semesterId): ?array

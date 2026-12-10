@@ -33,6 +33,8 @@ const form = ref({
   pindah_nama_kepsek: false,
   foto_rapor: false,
   foto_cover: { lebar: 30, tinggi: 40, x: 0, y: 0 },
+  transkrip_foto: false,
+  transkrip_foto_atur: { lebar: 30, tinggi: 40, x: 0, y: 0 },
 })
 onMounted(async () => {
   await fetchData();
@@ -56,6 +58,8 @@ const kopGambar = ref()
 const fotoCoverBatas = ref()
 const fotoCoverBawaan = ref()
 const contohCover = ref(null)
+const fotoTranskripBatas = ref()
+const fotoTranskripBawaan = ref()
 const fetchData = async () => {
   try {
     const response = await useApi(createUrl('/setting', {
@@ -94,6 +98,10 @@ const fetchData = async () => {
     fotoCoverBatas.value = getData.foto_cover_batas
     fotoCoverBawaan.value = getData.foto_cover_bawaan
     contohCover.value = getData.contoh_cover
+    form.value.transkrip_foto = !!getData.transkrip_foto
+    if (getData.transkrip_foto_atur) form.value.transkrip_foto_atur = { ...getData.transkrip_foto_atur }
+    fotoTranskripBatas.value = getData.transkrip_foto_batas
+    fotoTranskripBawaan.value = getData.transkrip_foto_bawaan
     if (getData.logo_sekolah) {
       logo_sekolah.value = getData.logo_sekolah
     }
@@ -152,6 +160,8 @@ const submitForm = async () => {
   dataForm.append('pindah_nama_kepsek', form.value.pindah_nama_kepsek ? '1' : '0');
   dataForm.append('foto_rapor', form.value.foto_rapor ? '1' : '0');
   dataForm.append('foto_cover', JSON.stringify(form.value.foto_cover));
+  dataForm.append('transkrip_foto', form.value.transkrip_foto ? '1' : '0');
+  dataForm.append('transkrip_foto_atur', JSON.stringify(form.value.transkrip_foto_atur));
   dataForm.append('semester_id', form.value.semester_id);
   dataForm.append('sekolah_id', $user.sekolah_id);
   dataForm.append('semester_aktif', $semester.semester_id);
@@ -356,6 +366,18 @@ const resetSetting = async (data, perSekolah = false, perTahun = false) => {
                 <VCol cols="12">
                   <FotoCoverAtur v-model="form.foto_cover" v-model:tampil="form.foto_rapor"
                     :batas="fotoCoverBatas" :bawaan="fotoCoverBawaan" :contoh="contohCover"
+                    @notif="n => { notif = n; isAlertDialogVisible = true }" />
+                </VCol>
+                <VCol cols="12">
+                  <VDivider class="mb-4" />
+                  <h5 class="text-h5 d-flex align-center gap-2 mb-1">
+                    <VIcon icon="tabler-file-certificate" />Pas Foto di Transkrip
+                  </h5>
+                  <p class="text-body-2 mb-0">Kotak pas foto di samping tanda tangan Transkrip Nilai.</p>
+                </VCol>
+                <VCol cols="12">
+                  <FotoCoverAtur v-model="form.transkrip_foto_atur" v-model:tampil="form.transkrip_foto" jenis="transkrip"
+                    :batas="fotoTranskripBatas" :bawaan="fotoTranskripBawaan" :contoh="contohCover"
                     @notif="n => { notif = n; isAlertDialogVisible = true }" />
                 </VCol>
                 <VCol cols="12" class="d-flex gap-4">

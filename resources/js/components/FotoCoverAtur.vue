@@ -1,8 +1,12 @@
 <script setup>
-// Pengaturan Umum → Pas Foto di Cover: ukuran & geser kotak pas foto di halaman Identitas Peserta Didik (cover rapor).
-// Nilai dalam mm (setting foto_cover per sekolah); tata letak PDF dihitung FotoSiswa::tataCover() — sketsa di sini
-// memakai hitungan yang sama (isi halaman A4 180 mm: kolom TTD 90 mm, "Plh." 12,6 mm, celah 3 mm).
+// Pengaturan Umum → Pas Foto: ukuran & geser kotak pas foto di
+// - cover  : halaman Identitas Peserta Didik (setting foto_rapor + foto_cover, FotoSiswa::tataCover()):
+//            isi A4 180 mm, kolom TTD 90 mm + "Plh." 12,6 mm, celah 3 mm;
+// - transkrip: Transkrip Nilai (setting transkrip_foto + transkrip_foto_atur, FotoSiswa::tataTranskrip()):
+//            kolom TTD 42% (75,6 mm), celah 8 mm. Mati = tanpa kotak foto sama sekali.
+// Nilai dalam mm; sketsa di sini memakai hitungan yang sama dengan PDF.
 const props = defineProps({
+  jenis: { type: String, default: 'cover' }, // cover | transkrip
   batas: { type: Object, default: () => ({ lebar: [20, 45], tinggi: [25, 60], x: [-40, 12], y: [-8, 30] }) },
   bawaan: { type: Object, default: () => ({ lebar: 30, tinggi: 40, x: 0, y: 0 }) },
   contoh: { type: Object, default: null }, // { peserta_didik_id, nama, kelas } untuk pratinjau PDF
@@ -11,13 +15,19 @@ const cover = defineModel({ type: Object, required: true }) // { lebar, tinggi, 
 const tampil = defineModel('tampil', { type: Boolean, default: false }) // setting foto_rapor
 const emit = defineEmits(['notif'])
 
-const ISI = 180, TTD = 90, PLH = 12.6, CELAH = 3, JARAK_ATAS = 8, TINGGI_SKETSA = 100
+const TATA = {
+  cover: { kanan: 90 + 12.6, celah: 3, jarakAtas: 8, ttdKiri: 90 - 1.3, garis: '… data peserta didik', judul: 'Identitas Peserta Didik' },
+  transkrip: { kanan: 75.6, celah: 8, jarakAtas: 3.5, ttdKiri: 75.6 - 1, garis: '… tabel nilai & catatan', judul: 'Transkrip Nilai' },
+}
+const ISI = 180, TINGGI_SKETSA = 100
+const tata = computed(() => TATA[props.jenis] ?? TATA.cover)
+const transkrip = computed(() => props.jenis === 'transkrip')
 const kunciRasio = ref(Math.abs(cover.value.tinggi * 3 - cover.value.lebar * 4) < 1)
 const setengah = v => Math.round(v * 2) / 2
 const jepit = (v, [min, max]) => Math.min(Math.max(v, min), max)
 
-// Batas geser kiri bergantung lebar kotak (sama dengan FotoSiswa::batasCover)
-const batasX = computed(() => [Math.max(props.batas.x[0], -Math.floor(ISI - TTD - PLH - CELAH - cover.value.lebar - 2)), props.batas.x[1]])
+// Batas geser kiri bergantung lebar kotak (sama dengan FotoSiswa::batasCover / batasTranskrip)
+const batasX = computed(() => [Math.max(props.batas.x[0], -Math.floor(ISI - tata.value.kanan - tata.value.celah - cover.value.lebar - 2)), props.batas.x[1]])
 watch(batasX, b => { cover.value.x = jepit(cover.value.x, b) })
 
 const ubahLebar = v => {
@@ -51,16 +61,16 @@ const arahY = computed(() => cover.value.y === 0 ? 'sejajar tanggal (bawaan)' : 
 const pctX = mm => `${(mm / ISI) * 100}%`
 const pctY = mm => `${(mm / TINGGI_SKETSA) * 100}%`
 const gayaFoto = computed(() => ({
-  left: pctX(ISI - TTD - PLH - CELAH + cover.value.x - cover.value.lebar),
-  top: pctY(JARAK_ATAS + cover.value.y),
+  left: pctX(ISI - tata.value.kanan - tata.value.celah + cover.value.x - cover.value.lebar),
+  top: pctY(tata.value.jarakAtas + cover.value.y),
   width: pctX(cover.value.lebar),
   height: pctY(cover.value.tinggi),
 }))
 // Blok TTD kepala sekolah: 2 baris teks (±10 mm), ruang tanda tangan 22 mm, lalu nama
-const gayaTtd = { left: pctX(ISI - TTD + 1.3), top: pctY(JARAK_ATAS + 1.3) }
-const gayaNama = { left: pctX(ISI - TTD + 1.3), top: pctY(JARAK_ATAS + 1.3 + 10 + 22) }
+const gayaTtd = computed(() => ({ left: pctX(ISI - tata.value.ttdKiri), top: pctY(tata.value.jarakAtas + 1.3) }))
+const gayaNama = computed(() => ({ left: pctX(ISI - tata.value.ttdKiri), top: pctY(tata.value.jarakAtas + 1.3 + 10 + 22) }))
 
-// Simpan dulu (hanya setelan ini), lalu buka cover siswa contoh. Jendela dibuka lebih dulu agar tidak diblokir browser.
+// Simpan dulu (hanya setelan ini), lalu buka cover/transkrip siswa contoh. Jendela dibuka lebih dulu agar tidak diblokir browser.
 const loadingPratinjau = ref(false)
 const pratinjau = async () => {
   if (!props.contoh) return
@@ -72,12 +82,15 @@ const pratinjau = async () => {
       body: {
         sekolah_id: $user.sekolah_id,
         semester_id: $semester.semester_id,
-        foto_rapor: tampil.value ? 1 : 0,
-        foto_cover: cover.value,
+        ...(transkrip.value
+          ? { transkrip_foto: tampil.value ? 1 : 0, transkrip_foto_atur: cover.value }
+          : { foto_rapor: tampil.value ? 1 : 0, foto_cover: cover.value }),
       },
     })
-    cover.value = { ...res.foto_cover }
-    const url = `/cetak/rapor-cover/${props.contoh.peserta_didik_id}/${$user.sekolah_id}/${$semester.semester_id}`
+    cover.value = { ...(transkrip.value ? res.transkrip_foto_atur : res.foto_cover) }
+    const url = transkrip.value
+      ? `/cetak/transkrip-nilai/${props.contoh.peserta_didik_id}/${$user.sekolah_id}`
+      : `/cetak/rapor-cover/${props.contoh.peserta_didik_id}/${$user.sekolah_id}/${$semester.semester_id}`
     if (jendela) jendela.location.href = url
     else window.open(url, '_blank')
   } catch (error) {
@@ -94,8 +107,13 @@ const pratinjau = async () => {
     <VCardText>
       <VRow>
         <VCol cols="12" md="6">
-          <VSwitch v-model="tampil" label="Tampilkan foto siswa di cover" hide-details class="mb-1" />
-          <p class="text-caption text-medium-emphasis mb-4">
+          <VSwitch v-model="tampil" :label="transkrip ? 'Tampilkan pas foto di transkrip' : 'Tampilkan foto siswa di cover'"
+            hide-details class="mb-1" />
+          <p v-if="transkrip" class="text-caption text-medium-emphasis mb-4">
+            Menyala: foto siswa dicetak di samping tanda tangan; siswa yang belum punya foto dicetak kotak kosong
+            "Pas Foto" seukuran di bawah. Mati: transkrip tanpa kotak foto. Foto diunggah di Referensi → Peserta Didik.
+          </p>
+          <p v-else class="text-caption text-medium-emphasis mb-4">
             Bila mati atau siswa belum punya foto, dicetak kotak kosong "Pas Foto" seukuran di bawah. Foto diunggah di
             Referensi → Peserta Didik.
           </p>
@@ -134,14 +152,15 @@ const pratinjau = async () => {
             </VBtn>
           </div>
           <p v-if="contoh" class="text-caption text-medium-emphasis mt-2 mb-0">
-            Pratinjau memakai cover {{ contoh.nama }} ({{ contoh.kelas }}).
+            Pratinjau memakai {{ transkrip ? 'transkrip' : 'cover' }} {{ contoh.nama }} ({{ contoh.kelas }}).
           </p>
         </VCol>
         <VCol cols="12" md="6">
-          <div class="text-caption text-medium-emphasis mb-1">Sketsa bagian bawah halaman Identitas Peserta Didik</div>
+          <div class="text-caption text-medium-emphasis mb-1">Sketsa bagian bawah halaman {{ tata.judul }}</div>
           <div class="sketsa-cover">
-            <div class="sketsa-garis">… data peserta didik</div>
-            <div class="sketsa-foto" :style="gayaFoto">
+            <div class="sketsa-garis">{{ tata.garis }}</div>
+            <div v-if="transkrip && !tampil" class="sketsa-mati">Pas foto tidak dicetak</div>
+            <div class="sketsa-foto" :class="{ 'sketsa-foto-mati': transkrip && !tampil }" :style="gayaFoto">
               <span>Pas Foto<br>{{ angka(cover.lebar / 10) }} x {{ angka(cover.tinggi / 10) }}</span>
             </div>
             <div class="sketsa-ttd" :style="gayaTtd">Kota, tanggal<br>Kepala Sekolah</div>
@@ -185,6 +204,18 @@ const pratinjau = async () => {
   background: repeating-linear-gradient(45deg, #f4f3fe, #f4f3fe 6px, #ebe9fd 6px, #ebe9fd 12px);
   text-align: center;
   transition: all 0.15s ease;
+}
+
+.sketsa-foto-mati {
+  opacity: 0.25;
+}
+
+.sketsa-mati {
+  position: absolute;
+  color: #a8a6b0;
+  font-style: italic;
+  inset-block-start: 40%;
+  inset-inline-start: 4px;
 }
 
 .sketsa-ttd {
