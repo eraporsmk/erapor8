@@ -18,7 +18,7 @@ use App\Models\OpsiBudayaKerja;
 use App\Models\PesertaDidik;
 use App\Models\Pembelajaran;
 use Carbon\Carbon;
-use PDF;
+use Mccarlosen\LaravelMpdf\Facades\LaravelMpdf as PDF;
 use App\Jobs\GenerateBulkRaporJob;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;

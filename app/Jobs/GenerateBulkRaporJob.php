@@ -9,6 +9,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
 use App\Http\Controllers\CetakController;
+use Mccarlosen\LaravelMpdf\Facades\LaravelMpdf as PDF;
 use ZipArchive;
 
 class GenerateBulkRaporJob implements ShouldQueue
@@ -108,7 +109,7 @@ class GenerateBulkRaporJob implements ShouldQueue
             'margin_header' => 5,
             'margin_footer' => 5,
         ];
-        $pdf   = \PDF::loadView('cetak.blank', [], [], $config);
+        $pdf   = PDF::loadView('cetak.blank', [], [], $config);
         $pdf->getMpdf()->defaultfooterfontsize = 7;
         $pdf->getMpdf()->defaultfooterline     = 0;
         $first    = true;
