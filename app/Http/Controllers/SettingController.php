@@ -43,6 +43,9 @@ class SettingController extends Controller
     }
     public function index(){
         if(request()->data == 'backup'){
+            if($tolak = $this->bukanAdminBackup()){
+                return $tolak;
+            }
             if(!Storage::disk('local')->exists($this->folder)){
                 Storage::disk('local')->makeDirectory($this->folder, 0777, true, true);
             }
@@ -1009,6 +1012,9 @@ class SettingController extends Controller
      *    dump SQL lengkap murni PHP, ZIP berformat sama sehingga tampil di daftar backup yang sama.
      */
     public function proses_backup(){
+        if($tolak = $this->bukanAdminBackup()){
+            return $tolak;
+        }
         Storage::deleteDirectory('app/backup-temp');
         $catatan = [];
         if(function_exists('proc_open')){
@@ -1050,6 +1056,9 @@ class SettingController extends Controller
         }
     }
     public function upload_restore(){
+        if($tolak = $this->bukanAdminBackup()){
+            return $tolak;
+        }
         request()->validate(
             [
                 'zip_file' => 'required|mimes:zip',
@@ -1068,8 +1077,46 @@ class SettingController extends Controller
         ];
         Artisan::call('backup:restore', $options);
     }
+    /**
+     * Berkas backup database berisi SELURUH data sekolah (termasuk hash password). Semua jalur backup kini hanya
+     * untuk Administrator; dulu rute web /downloads/backup/{folder}/{filename} bisa dibuka TANPA LOGIN dan
+     * hapus-file bisa menghapus berkas apa pun di storage oleh pengguna mana pun yang login.
+     */
+    private function bukanAdminBackup()
+    {
+        $semester = Semester::find(request()->semester_id) ?? Semester::where('periode_aktif', 1)->first();
+        if(!$semester || !request()->user()?->hasRole('admin', $semester->nama)){
+            return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Hanya Administrator yang boleh mengelola backup database.'], 403);
+        }
+        return null;
+    }
+    /** Path berkas backup yang sah (hanya nama berkas .zip di folder backup aplikasi), atau null. */
+    private function berkasBackup(?string $nama): ?string
+    {
+        $nama = basename((string) $nama);
+        if(!preg_match('/^[\w.\-]+\.zip$/i', $nama)){
+            return null;
+        }
+        $path = $this->folder . '/' . $nama;
+        return Storage::disk('local')->exists($path) ? $path : null;
+    }
+    /** GET api/setting/unduh-backup/{file} — unduh berkas backup (Admin). */
+    public function unduh_backup($file){
+        if($tolak = $this->bukanAdminBackup()){
+            return $tolak;
+        }
+        if(!$path = $this->berkasBackup($file)){
+            return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Berkas backup tidak ditemukan.'], 404);
+        }
+        Log::info('Unduh backup database', ['admin' => request()->user()->email, 'berkas' => $path]);
+        return Storage::disk('local')->download($path);
+    }
     public function hapus_file(){
-        if(Storage::disk('local')->delete(request()->zip_file)){
+        if($tolak = $this->bukanAdminBackup()){
+            return $tolak;
+        }
+        $path = $this->berkasBackup(request()->zip_file);
+        if($path && Storage::disk('local')->delete($path)){
             $data = [
                 'color' => 'success',
                 'title' => 'Berhasil!',

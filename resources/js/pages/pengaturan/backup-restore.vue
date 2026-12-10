@@ -21,6 +21,7 @@ const fetchData = async () => {
     const response = await useApi(createUrl('/setting', {
       query: {
         data: 'backup',
+        semester_id: $semester.semester_id,
       },
     }))
     let getData = response.data.value
@@ -39,6 +40,7 @@ const prosesBackup = async () => {
   btnLoading.value = true
   await $api('/setting/proses-backup', {
     method: 'POST',
+    body: { semester_id: $semester.semester_id },
     onResponse({ response }) {
       let getData = response._data
       data.value = getData
@@ -59,6 +61,7 @@ const uploadFile = async () => {
   uploading.value = true;
   const formData = new FormData();
   formData.append("zip_file", form.value.zip_file);
+  formData.append("semester_id", $semester.semester_id);
   try {
     await $api('/setting/upload-restore', {
       method: 'POST',
@@ -85,6 +88,29 @@ const notif = ref({
   text: '',
 })
 const loadings = ref([])
+// Unduh lewat API (wajib login Admin) — dulu tautan langsung /downloads/backup/... terbuka tanpa login.
+const loadingUnduh = ref([])
+const unduhBackup = async (file) => {
+  const nama = file.split('/').pop()
+  loadingUnduh.value[file] = true
+  try {
+    const res = await $api.raw(`/setting/unduh-backup/${encodeURIComponent(nama)}`, {
+      query: { semester_id: $semester.semester_id },
+      responseType: 'blob',
+    })
+    const tautan = document.createElement('a')
+    tautan.href = URL.createObjectURL(res._data)
+    tautan.download = nama
+    tautan.click()
+    setTimeout(() => URL.revokeObjectURL(tautan.href), 10000)
+  } catch (error) {
+    notif.value = { color: 'error', title: 'Gagal!', text: 'Berkas backup gagal diunduh.' }
+    isNotifVisible.value = true
+    isConfirmDialogVisible.value = true
+  } finally {
+    loadingUnduh.value[file] = false
+  }
+}
 const fileToDelete = ref()
 const hapusFile = async (file) => {
   fileToDelete.value = file
@@ -96,6 +122,7 @@ const confirmDialog = async () => {
     method: 'POST',
     body: {
       zip_file: fileToDelete.value,
+      semester_id: $semester.semester_id,
     },
     onResponse({ request, response, options }) {
       let getData = response._data
@@ -162,7 +189,8 @@ const confirmClose = async () => {
                 <td>{{ item.fileDate }}</td>
                 <td>{{ item.fileSize }} MB</td>
                 <td class="text-center">
-                  <VBtn size="small" color="success" :href="`/downloads/backup/${item.fileName}`" class="me-2">
+                  <VBtn size="small" color="success" class="me-2" :loading="loadingUnduh[item.fileName]"
+                    :disabled="loadingUnduh[item.fileName]" @click="unduhBackup(item.fileName)">
                     <VIcon start icon="tabler-download" />
                     Unduh
                   </VBtn>

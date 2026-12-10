@@ -14,9 +14,7 @@ Route::group(['prefix' => 'downloads'], function () {
     Route::get('/transkrip-nilai/{sekolah_id}/{rombongan_belajar_id}', [TranskripController::class, 'excel_rombel'])->name('unduh-transkrip-rombel');
     Route::get('/transkrip-nilai-siswa/{sekolah_id}/{peserta_didik_id}', [TranskripController::class, 'excel_siswa'])->name('unduh-transkrip-siswa');
     Route::get('/transkrip-nilai-template/{sekolah_id}/{rombongan_belajar_id}/{kunci}', [TranskripController::class, 'template'])->name('unduh-transkrip-template');
-    Route::get('/backup/{folder}/{filename}', function ($folder, $filename) {
-        return Storage::disk('local')->download($folder.'/'.$filename);
-    });
+    // /backup/{folder}/{filename} DIHAPUS: berkas backup database bisa diunduh tanpa login. Gantinya api/setting/unduh-backup (Admin).
 });
 Route::group(['prefix' => 'cetak'], function () {
     Route::get('/sertifikat/{anggota_rombel_id}/{rencana_ukk_id}', [CetakController::class, 'sertifikat'])->name('sertifikat');
