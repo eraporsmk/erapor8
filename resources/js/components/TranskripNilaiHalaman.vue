@@ -7,8 +7,11 @@ import { buatZipPdf } from '@/utils/zipPdf'
 // Dipakai dua halaman (menu sidebar Transkrip Nilai → Semua Kelas / Kelas XII); khususXii = hanya rombel kelas akhir.
 // Nilai yang tidak ada di rapor dapat diisi Admin (Edit Nilai per siswa / impor template Excel per kelas) —
 // tersimpan terpisah (transkrip_nilai_manual).
+// walas = halaman Wali Kelas → Transkrip Nilai: hanya rombel yang ia walikan semester ini (dicari server dari akun
+// yang login), PDF per siswa & ZIP saja — tanpa pengaturan, Excel, maupun edit/impor nilai.
 const props = defineProps({
   khususXii: { type: Boolean, default: false },
+  walas: { type: Boolean, default: false },
 })
 
 const sekolahId = $user.sekolah_id
@@ -35,7 +38,9 @@ const dateConfig = { locale: Indonesian, altFormat: 'j F Y', altInput: true }
 const semesterTampil = computed(() => props.khususXii ? daftarSemester.value.filter(s => s.ada_xii) : daftarSemester.value)
 const rombelTampil = computed(() => props.khususXii ? daftarRombel.value.filter(r => Number(r.tingkat) >= 12) : daftarRombel.value)
 
+const rombelWalas = ref(null)
 onMounted(async () => {
+  if (props.walas) return muatWalas()
   try {
     const { data } = await useApi(createUrl('/transkrip'))
     daftarSemester.value = data.value?.semester ?? []
@@ -47,6 +52,17 @@ onMounted(async () => {
     loading.value.awal = false
   }
 })
+
+const muatWalas = async () => {
+  try {
+    const { data } = await useApi(createUrl('/transkrip/walas', { query: { semester_id: $semester.semester_id } }))
+    rombelWalas.value = data.value?.rombel ?? null
+    siswa.value = data.value?.siswa ?? []
+    namaRombel.value = rombelWalas.value?.nama ?? ''
+  } finally {
+    loading.value.awal = false
+  }
+}
 
 const muatRombel = async () => {
   pilih.value.rombongan_belajar_id = null
@@ -295,7 +311,10 @@ const unggahImpor = async () => {
     <VCard class="mb-6">
       <VCardItem class="pb-4">
         <VCardTitle>{{ khususXii ? 'Transkrip Nilai Kelas XII' : 'Transkrip Nilai' }}</VCardTitle>
-        <VCardSubtitle class="text-wrap">
+        <VCardSubtitle v-if="walas" class="text-wrap">
+          Transkrip nilai Kelas X–XII siswa di rombel Anda (PDF). Format, tanggal &amp; nilai transkrip diatur Admin.
+        </VCardSubtitle>
+        <VCardSubtitle v-else class="text-wrap">
           {{ khususXii
             ? 'Rombel kelas XII saja — transkrip lengkap Kelas X–XII untuk lulusan.'
             : 'Nilai akhir rapor Kelas X–XII per semester, semua rombel.' }}
@@ -305,6 +324,14 @@ const unggahImpor = async () => {
       <VDivider />
       <VCardText v-if="loading.awal" class="text-center">
         <VProgressCircular :size="60" indeterminate color="error" class="my-6" />
+      </VCardText>
+      <VCardText v-else-if="walas">
+        <VAlert v-if="rombelWalas" type="info" variant="tonal" density="compact">
+          Rombongan belajar: <strong>{{ rombelWalas.nama }}</strong> — {{ siswa.length }} siswa.
+        </VAlert>
+        <VAlert v-else type="warning" variant="tonal" density="compact">
+          Anda tidak tercatat sebagai wali kelas rombel reguler di semester ini.
+        </VAlert>
       </VCardText>
       <VCardText v-else>
         <VExpansionPanels class="mb-6">
@@ -366,13 +393,15 @@ const unggahImpor = async () => {
               @click="unduhZip">
               PDF Semua Siswa (ZIP)
             </VBtn>
-            <VBtn color="success" variant="tonal" prepend-icon="tabler-file-spreadsheet" :href="urlExcelKelas"
-              target="_blank" :disabled="zip.jalan">
-              Excel Satu Kelas
-            </VBtn>
-            <VBtn color="primary" variant="tonal" prepend-icon="tabler-file-upload" :disabled="zip.jalan" @click="bukaImpor">
-              Isi Nilai via Excel
-            </VBtn>
+            <template v-if="!walas">
+              <VBtn color="success" variant="tonal" prepend-icon="tabler-file-spreadsheet" :href="urlExcelKelas"
+                target="_blank" :disabled="zip.jalan">
+                Excel Satu Kelas
+              </VBtn>
+              <VBtn color="primary" variant="tonal" prepend-icon="tabler-file-upload" :disabled="zip.jalan" @click="bukaImpor">
+                Isi Nilai via Excel
+              </VBtn>
+            </template>
           </div>
           <div v-if="zip.jalan" class="mt-3">
             <VProgressLinear :model-value="zip.total ? (zip.selesai / zip.total) * 100 : 0" color="primary" height="8"
@@ -386,9 +415,9 @@ const unggahImpor = async () => {
           <thead>
             <tr>
               <th>Peserta Didik</th>
-              <th class="text-center">Nilai</th>
+              <th v-if="!walas" class="text-center">Nilai</th>
               <th class="text-center">PDF</th>
-              <th class="text-center">Excel</th>
+              <th v-if="!walas" class="text-center">Excel</th>
             </tr>
           </thead>
           <tbody>
@@ -396,14 +425,14 @@ const unggahImpor = async () => {
               <td>
                 <ProfileSiswa :item="item" />
               </td>
-              <td class="text-center">
+              <td v-if="!walas" class="text-center">
                 <VBtn size="x-large" icon="tabler-edit" color="primary" variant="text" @click="bukaEdit(item)" />
               </td>
               <td class="text-center">
                 <VBtn size="x-large" icon="tabler-file-type-pdf" color="error" variant="text" :href="urlPdf(item)"
                   target="_blank" />
               </td>
-              <td class="text-center">
+              <td v-if="!walas" class="text-center">
                 <VBtn size="x-large" icon="tabler-file-spreadsheet" color="success" variant="text"
                   :href="urlExcelSiswa(item)" target="_blank" />
               </td>
@@ -411,7 +440,7 @@ const unggahImpor = async () => {
           </tbody>
         </VTable>
       </template>
-      <VCardText v-else-if="pilih.rombongan_belajar_id" class="text-center">
+      <VCardText v-else-if="pilih.rombongan_belajar_id || (walas && rombelWalas)" class="text-center">
         Belum ada anggota di rombongan belajar ini.
       </VCardText>
     </VCard>

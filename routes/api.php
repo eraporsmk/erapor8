@@ -185,6 +185,7 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::get('/', [TranskripController::class, 'index']);
         Route::get('/rombel', [TranskripController::class, 'rombel']);
         Route::get('/siswa', [TranskripController::class, 'siswa']);
+        Route::get('/walas', [TranskripController::class, 'walas']); // Wali Kelas: siswa rombelnya sendiri (PDF saja)
         Route::post('/setelan', [TranskripController::class, 'simpan_setelan']);
         Route::get('/nilai', [TranskripController::class, 'nilai']);
         Route::post('/nilai', [TranskripController::class, 'simpan_nilai']);
