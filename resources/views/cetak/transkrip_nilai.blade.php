@@ -132,8 +132,11 @@
     Pas foto (Pengaturan Umum → Pas Foto di Transkrip, setting transkrip_foto & transkrip_foto_atur): $foto null = mati,
     baris TTD seperti semula. Menyala: kolom kosong | kotak foto rata kanan | TTD 42%; siswa belum berfoto = kotak kosong.
     Angka dari FotoSiswa::tataTranskrip() (geser = lebar kolom & padding, mPDF mengabaikan margin negatif).
+    autosize="1.1" (foto menyala): mPDF hanya boleh mengecilkan tabel ini 10% agar muat di sisa halaman (bawaannya
+    sampai 40%: foto 4 x 6 membuat huruf TTD mengecil); bila tetap tidak muat, blok tanda tangan pindah utuh ke halaman
+    berikutnya.
 --}}
-<table width="100%" style="margin-top: {{ $foto ? $foto['jarak_atas'] . 'mm' : '10pt' }}; page-break-inside: avoid;">
+<table width="100%" @if ($foto) autosize="1.1" @endif style="margin-top: {{ $foto ? $foto['jarak_atas'] . 'mm' : '10pt' }}; page-break-inside: avoid;">
     <tr>
         @if ($foto)
             <td style="width: {{ $foto['kiri'] }}%;"></td>

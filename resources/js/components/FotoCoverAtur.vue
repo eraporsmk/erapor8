@@ -112,6 +112,7 @@ const pratinjau = async () => {
           <p v-if="transkrip" class="text-caption text-medium-emphasis mb-4">
             Menyala: foto siswa dicetak di samping tanda tangan; siswa yang belum punya foto dicetak kotak kosong
             "Pas Foto" seukuran di bawah. Mati: transkrip tanpa kotak foto. Foto diunggah di Referensi → Peserta Didik.
+            Foto besar (mis. 4 x 6) pada transkrip yang penuh membuat blok tanda tangan pindah ke halaman berikutnya.
           </p>
           <p v-else class="text-caption text-medium-emphasis mb-4">
             Bila mati atau siswa belum punya foto, dicetak kotak kosong "Pas Foto" seukuran di bawah. Foto diunggah di
