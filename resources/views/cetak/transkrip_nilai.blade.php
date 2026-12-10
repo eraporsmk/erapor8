@@ -128,10 +128,37 @@
 </table>
 <div class="catatan">Nilai diambil dari nilai akhir rapor setiap semester. Rata-rata dihitung dari semester yang memiliki nilai.</div>
 
-<table width="100%" style="margin-top: 10pt; page-break-inside: avoid;">
+{{--
+    Pas foto (Pengaturan Umum → Pas Foto di Transkrip, setting transkrip_foto & transkrip_foto_atur): $foto null = mati,
+    baris TTD seperti semula. Menyala: kolom kosong | kotak foto rata kanan | TTD 42%; siswa belum berfoto = kotak kosong.
+    Angka dari FotoSiswa::tataTranskrip() (geser = lebar kolom & padding, mPDF mengabaikan margin negatif).
+    autosize="1.1" (foto menyala): mPDF hanya boleh mengecilkan tabel ini 10% agar muat di sisa halaman (bawaannya
+    sampai 40%: foto 4 x 6 membuat huruf TTD mengecil); bila tetap tidak muat, blok tanda tangan pindah utuh ke halaman
+    berikutnya.
+--}}
+<table width="100%" @if ($foto) autosize="1.1" @endif style="margin-top: {{ $foto ? $foto['jarak_atas'] . 'mm' : '10pt' }}; page-break-inside: avoid;">
     <tr>
-        <td width="58%"></td>
-        <td width="42%" style="font-size: 10.5pt; line-height: 1.4;">
+        @if ($foto)
+            <td style="width: {{ $foto['kiri'] }}%;"></td>
+            <td style="width: {{ $foto['kolom_foto'] }}%; padding: {{ $foto['foto_atas'] }}mm {{ $foto['celah'] }}mm 0 0; vertical-align: top;" align="right">
+                <table style="border-collapse: collapse; width: {{ $foto['lebar'] }}mm;">
+                    <tr>
+                        @if ($foto['path'])
+                            <td style="width: {{ $foto['lebar'] }}mm; height: {{ $foto['tinggi'] }}mm; border: 0.6pt solid #000; padding: 0;">
+                                <img src="{{ $foto['path'] }}" style="width: {{ $foto['lebar'] }}mm; height: {{ $foto['tinggi'] }}mm;">
+                            </td>
+                        @else
+                            <td style="width: {{ $foto['lebar'] }}mm; height: {{ $foto['tinggi'] }}mm; border: 0.6pt solid #000; text-align: center; vertical-align: middle; font-size: 9pt; color: #444;">
+                                Pas Foto<br>{{ $foto['label'] }}
+                            </td>
+                        @endif
+                    </tr>
+                </table>
+            </td>
+        @else
+            <td width="58%"></td>
+        @endif
+        <td width="42%" style="font-size: 10.5pt; line-height: 1.4;{{ $foto ? ' padding-top: ' . $foto['ttd_atas'] . 'mm; vertical-align: top;' : '' }}">
             {{ $kop['tempat'] }}, {{ $kop['tanggal'] }}<br>
             {{ $kop['jabatan'] }},<br>
             @if ($kop['ttd_kepsek'])

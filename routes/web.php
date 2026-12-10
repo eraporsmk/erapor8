@@ -11,13 +11,10 @@ Route::group(['prefix' => 'downloads'], function () {
     Route::get('/template-sumatif-akhir-semester/{pembelajaran_id?}', [DownloadController::class, 'template_sumatif_akhir_semester'])->name('template-sumatif-akhir-semester');
     Route::get('/template-nilai-akhir/{pembelajaran_id?}', [DownloadController::class, 'template_nilai_akhir'])->name('template-nilai-akhir');
     Route::get('/leger-nilai-kurmer/{rombongan_belajar_id}/{sekolah_id}/{semester_id}', [DownloadController::class, 'unduh_leger_nilai_kurmer'])->name('unduh-leger-nilai-kurmer');
-    Route::get('/pengguna/{data}/{sekolah_id}/{semester_id}', [DownloadController::class, 'pengguna'])->name('unduh-pengguna');
     Route::get('/transkrip-nilai/{sekolah_id}/{rombongan_belajar_id}', [TranskripController::class, 'excel_rombel'])->name('unduh-transkrip-rombel');
     Route::get('/transkrip-nilai-siswa/{sekolah_id}/{peserta_didik_id}', [TranskripController::class, 'excel_siswa'])->name('unduh-transkrip-siswa');
     Route::get('/transkrip-nilai-template/{sekolah_id}/{rombongan_belajar_id}/{kunci}', [TranskripController::class, 'template'])->name('unduh-transkrip-template');
-    Route::get('/backup/{folder}/{filename}', function ($folder, $filename) {
-        return Storage::disk('local')->download($folder.'/'.$filename);
-    });
+    // /backup/{folder}/{filename} DIHAPUS: berkas backup database bisa diunduh tanpa login. Gantinya api/setting/unduh-backup (Admin).
 });
 Route::group(['prefix' => 'cetak'], function () {
     Route::get('/sertifikat/{anggota_rombel_id}/{rencana_ukk_id}', [CetakController::class, 'sertifikat'])->name('sertifikat');

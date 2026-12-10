@@ -29,44 +29,42 @@
             @foreach ($all_pembelajaran as $pembelajaran)
                 <th>{{ $pembelajaran->nama_mata_pelajaran }}</th>
             @endforeach
+            <th>TOTAL NILAI</th>
+            <th>PERINGKAT</th>
             <th>S</th>
             <th>I</th>
             <th>A</th>
         </tr>
     </thead>
     <tbody>
-        @foreach ($data_siswa as $siswa)
+        @foreach ($baris as $item)
+            {{-- Warna ditaruh per sel: pembaca HTML PhpSpreadsheet hanya membaca style di td/th, bukan di tr. --}}
             <tr>
-                <td>{{ $loop->iteration }}</td>
-                <td>{{ $siswa->nama }}</td>
-                <td>{{ $siswa->nisn }}</td>
-                @foreach ($all_pembelajaran as $pembelajaran)
-                    <?php
-                    $nilai = 0;
-                    if ($merdeka) {
-                        if ($pembelajaran->rombongan_belajar->jenis_rombel == 1) {
-                            $nilai = $pembelajaran->nilai_akhir_kurmer()->where('anggota_rombel_id', $siswa->anggota_rombel->anggota_rombel_id)->first();
-                        } else {
-                            if ($siswa->anggota_pilihan) {
-                                $nilai = $pembelajaran->nilai_akhir_kurmer()->where('anggota_rombel_id', $siswa->anggota_pilihan->anggota_rombel_id)->first();
-                            }
-                        }
-                    } else {
-                        if ($pembelajaran->rombongan_belajar->jenis_rombel == 1) {
-                            $nilai = $pembelajaran->nilai_akhir_pengetahuan()->where('anggota_rombel_id', $siswa->anggota_rombel->anggota_rombel_id)->first();
-                        } else {
-                            if ($siswa->anggota_pilihan) {
-                                $nilai = $pembelajaran->nilai_akhir_pengetahuan()->where('anggota_rombel_id', $siswa->anggota_pilihan->anggota_rombel_id)->first();
-                            }
-                        }
-                    }
-                    ?>
-                    <td>{{ $nilai ? $nilai->nilai : '-' }}</td>
+                <td style="{{ $item['gaya'] }}">{{ $loop->iteration }}</td>
+                <td style="{{ $item['gaya'] }}">{{ $item['nama'] }}</td>
+                <td style="{{ $item['gaya'] }}">{{ $item['nisn'] }}</td>
+                @foreach ($item['nilai'] as $nilai)
+                    <td style="{{ $item['gaya'] }}">{{ $nilai }}</td>
                 @endforeach
-                <td>{{ $siswa->anggota_rombel->absensi ? $siswa->anggota_rombel->absensi->sakit : '-' }}</td>
-                <td>{{ $siswa->anggota_rombel->absensi ? $siswa->anggota_rombel->absensi->izin : '-' }}</td>
-                <td>{{ $siswa->anggota_rombel->absensi ? $siswa->anggota_rombel->absensi->alpa : '-' }}</td>
+                <td style="{{ $item['gaya'] }}">{{ $item['total'] ?? '-' }}</td>
+                <td style="{{ $item['gaya'] }}">{{ $item['peringkat'] ?? '-' }}</td>
+                <td style="{{ $item['gaya'] }}">{{ $item['sakit'] }}</td>
+                <td style="{{ $item['gaya'] }}">{{ $item['izin'] }}</td>
+                <td style="{{ $item['gaya'] }}">{{ $item['alpa'] }}</td>
             </tr>
         @endforeach
     </tbody>
+</table>
+<table class="table">
+    <tr>
+        <td colspan="3"></td>
+    </tr>
+    <tr>
+        <td colspan="3">Keterangan peringkat (berdasarkan total nilai):</td>
+    </tr>
+    <tr>
+        @foreach ($warna_peringkat as $peringkat => $warna)
+            <td style="background-color: {{ $warna }}">Peringkat {{ $peringkat }}</td>
+        @endforeach
+    </tr>
 </table>

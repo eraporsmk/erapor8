@@ -17,6 +17,7 @@ use App\Http\Controllers\WalasController;
 use App\Http\Controllers\PklController;
 use App\Http\Controllers\MonitoringController;
 use App\Http\Controllers\TranskripController;
+use App\Http\Controllers\TtdGuruController;
 
 Route::group(['prefix' => 'auth'], function () {
     Route::get('semester', [AuthController::class, 'semester']);
@@ -68,6 +69,8 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::post('generate-pengguna', [SettingController::class, 'generate_pengguna']);
         Route::post('login-sebagai', [SettingController::class, 'login_sebagai']);
         Route::post('password-ptk', [SettingController::class, 'password_ptk']);
+        Route::get('unduh-pengguna', [SettingController::class, 'unduh_pengguna']);
+        Route::post('foto-cover', [SettingController::class, 'foto_cover']);
         Route::post('reset-setting', [SettingController::class, 'reset_setting']);
         Route::get('/unduhan', [SettingController::class, 'unduhan']);
         Route::get('/changelog', [SettingController::class, 'changelog']);
@@ -182,10 +185,20 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::get('/', [TranskripController::class, 'index']);
         Route::get('/rombel', [TranskripController::class, 'rombel']);
         Route::get('/siswa', [TranskripController::class, 'siswa']);
+        Route::get('/walas', [TranskripController::class, 'walas']); // Wali Kelas: siswa rombelnya sendiri (PDF saja)
         Route::post('/setelan', [TranskripController::class, 'simpan_setelan']);
         Route::get('/nilai', [TranskripController::class, 'nilai']);
         Route::post('/nilai', [TranskripController::class, 'simpan_nilai']);
         Route::post('/impor', [TranskripController::class, 'impor']);
+    });
+    // Tanda tangan wali kelas di rapor (guru sendiri / Admin semua wali kelas)
+    Route::group(['prefix' => 'ttd-guru'], function () {
+        Route::get('/', [TtdGuruController::class, 'index']);
+        Route::get('/semua', [TtdGuruController::class, 'semua']);
+        Route::get('/pratinjau', [TtdGuruController::class, 'pratinjau']);
+        Route::post('/unggah', [TtdGuruController::class, 'unggah']);
+        Route::post('/setelan', [TtdGuruController::class, 'setelan']);
+        Route::post('/hapus', [TtdGuruController::class, 'hapus']);
     });
     Route::group(['prefix' => 'monitoring'], function () {
         Route::get('/', [MonitoringController::class, 'index']);

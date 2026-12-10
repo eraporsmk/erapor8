@@ -14,6 +14,7 @@ use App\Services\FotoSiswa;
 use App\Models\Semester;
 use App\Models\Setting;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 
 class PdController extends Controller
 {
@@ -41,6 +42,9 @@ class PdController extends Controller
         };
     }
     public function index(){
+        if(request()->status == 'keluar'){
+            return $this->indexKeluar();
+        }
         $data = PesertaDidik::where($this->kondisi())
         ->with([
             'agama', 
@@ -96,6 +100,71 @@ class PdController extends Controller
             $query->when(request()->jurusan_sp_id, fn($query) => $query->where('jurusan_sp_id', request()->jurusan_sp_id));
         })->orderBy('tingkat')->orderBy('nama')->get();
         return response()->json(['status' => 'success', 'data' => $data, 'jurusan_sp' => $jurusan_sp, 'rombel' => $rombel]);
+    }
+    /**
+     * Peserta Didik Keluar (/referensi/peserta-didik/keluar): SEMUA siswa yang tercatat keluar (tabel pd_keluar, dari
+     * sinkron Dapodik) di sekolah ini sampai semester aktif — dulu hanya yang keluar DI semester aktif, sehingga halaman
+     * kosong bila siswa keluar di semester sebelumnya. Filter tingkat/jurusan/rombel dulu memakai rombel
+     * semester aktif, padahal siswa keluar tidak lagi tercatat di sana → kini memakai KELAS TERAKHIR siswa: rombel
+     * reguler terakhir di sekolah ini (anggota_rombel ikut dihapus-lunak saat keluar, jadi dibaca tanpa scope).
+     */
+    private function indexKeluar(){
+        $sekolahId = request()->sekolah_id;
+        $kelasTerakhir = fn (string $kolom) => DB::table('anggota_rombel as a')
+            ->join('rombongan_belajar as r', 'r.rombongan_belajar_id', '=', 'a.rombongan_belajar_id')
+            ->whereColumn('a.peserta_didik_id', 'peserta_didik.peserta_didik_id')
+            ->where('r.jenis_rombel', 1)->where('r.sekolah_id', $sekolahId)
+            ->orderByDesc('r.semester_id')->limit(1)->select($kolom);
+        $idKelas = $kelasTerakhir('r.rombongan_belajar_id');
+        // Saring pada kelas terakhir: tingkat/jurusan/rombel tertentu
+        $saringKelas = function ($query, bool $denganRombel = true) use ($idKelas) {
+            $query->whereExists(function ($query) use ($idKelas, $denganRombel) {
+                $query->from('rombongan_belajar as f')
+                    ->whereRaw('f.rombongan_belajar_id = (' . $idKelas->toSql() . ')', $idKelas->getBindings())
+                    ->when(request()->tingkat, fn ($q) => $q->where('f.tingkat', request()->tingkat))
+                    ->when(request()->jurusan_sp_id, fn ($q) => $q->where('f.jurusan_sp_id', request()->jurusan_sp_id))
+                    ->when($denganRombel && request()->rombongan_belajar_id, fn ($q) => $q->where('f.rombongan_belajar_id', request()->rombongan_belajar_id));
+            });
+        };
+        $dasar = PesertaDidik::withTrashed()
+            ->join('pd_keluar as k', 'k.peserta_didik_id', '=', 'peserta_didik.peserta_didik_id')
+            ->where('k.sekolah_id', $sekolahId)
+            ->where('k.semester_id', '<=', request()->semester_id)
+            ->when(request()->semester_keluar, fn ($q) => $q->where('k.semester_id', request()->semester_keluar))
+            ->when(request()->q, function ($query) {
+                $pola = '%' . request()->q . '%';
+                $query->where(fn ($q) => $q->where('peserta_didik.nama', 'ILIKE', $pola)->orWhere('peserta_didik.nisn', 'ILIKE', $pola)
+                    ->orWhere('peserta_didik.no_induk', 'ILIKE', $pola)->orWhere('peserta_didik.nik', 'ILIKE', $pola));
+            });
+        $urut = in_array(request()->sortby, ['nama', 'nik', 'nisn', 'jenis_kelamin', 'semester_keluar'], true) ? request()->sortby : 'semester_keluar';
+        $arah = strtolower((string) request()->sortbydesc) === 'asc' ? 'asc' : 'desc';
+        $data = (clone $dasar)
+            ->when(request()->tingkat || request()->jurusan_sp_id || request()->rombongan_belajar_id, fn ($q) => $saringKelas($q))
+            ->leftJoin('ref.semester as s', 's.semester_id', '=', 'k.semester_id')
+            ->select('peserta_didik.*', 'k.semester_id as semester_keluar', 's.nama as semester_keluar_nama')
+            ->selectSub($kelasTerakhir('r.nama'), 'kelas_terakhir')
+            ->with(['agama'])
+            ->orderBy($urut === 'semester_keluar' ? 'k.semester_id' : 'peserta_didik.' . $urut, $arah)
+            ->orderBy('peserta_didik.nama')
+            ->paginate(request()->per_page);
+        // Pilihan filter: semester keluar (+jumlah), jurusan & kelas terakhir yang memang dimiliki siswa keluar
+        $semester = (clone $dasar)->leftJoin('ref.semester as s', 's.semester_id', '=', 'k.semester_id')
+            ->selectRaw('k.semester_id, s.nama, count(*) as jumlah')->groupBy('k.semester_id', 's.nama')
+            ->orderByDesc('k.semester_id')->get()
+            ->map(fn ($r) => ['value' => $r->semester_id, 'title' => ($r->nama ?? $r->semester_id) . ' (' . $r->jumlah . ' siswa)']);
+        $kelasIds = (clone $dasar)->when(request()->tingkat || request()->jurusan_sp_id, fn ($q) => $saringKelas($q, false))
+            ->select(DB::raw('(' . $idKelas->toSql() . ') as kelas_id'))->addBinding($idKelas->getBindings(), 'select')
+            ->pluck('kelas_id')->filter()->unique()->values();
+        $rombel = RombonganBelajar::withTrashed()->whereIn('rombongan_belajar_id', $kelasIds)
+            ->leftJoin('ref.semester as s', 's.semester_id', '=', 'rombongan_belajar.semester_id')
+            ->orderByDesc('rombongan_belajar.semester_id')->orderBy('rombongan_belajar.nama')
+            ->get(['rombongan_belajar.rombongan_belajar_id', 'rombongan_belajar.nama', 's.nama as semester'])
+            ->map(fn ($r) => ['rombongan_belajar_id' => $r->rombongan_belajar_id, 'nama' => $r->nama . ' — ' . $r->semester]);
+        $jurusan = JurusanSp::select('jurusan_sp_id', 'nama_jurusan_sp')
+            ->whereHas('rombongan_belajar', fn ($q) => $q->where('sekolah_id', $sekolahId)->where('jenis_rombel', 1)
+                ->when(request()->tingkat, fn ($q) => $q->where('tingkat', request()->tingkat)))
+            ->orderBy('nama_jurusan_sp')->get();
+        return response()->json(['status' => 'success', 'data' => $data, 'jurusan_sp' => $jurusan, 'rombel' => $rombel, 'semester_keluar' => $semester]);
     }
     /** Rombel reguler sekolah+semester ini; wali kelas hanya melihat rombelnya sendiri (sama dengan kondisi()). */
     private function rombelSekolah($query){
