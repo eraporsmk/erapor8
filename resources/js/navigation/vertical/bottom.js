@@ -13,18 +13,4 @@ export default [
     subject: 'Web',
     action: 'read',
   },
-  {
-    icon: 'laptop-code',
-    to: 'changelog',
-    title: ' Daftar Perubahan',
-    subject: 'Administrator',
-    action: 'read',
-  },
-  {
-    icon: 'terminal',
-    to: 'check-update',
-    title: 'Cek Pembaharuan',
-    subject: 'Administrator',
-    action: 'read',
-  },
 ]
