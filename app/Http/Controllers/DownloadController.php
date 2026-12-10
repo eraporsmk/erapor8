@@ -186,6 +186,7 @@ class DownloadController extends Controller
 			'merdeka' => $merdeka,
 			'sekolah_id' => request()->route('sekolah_id'),
 			'semester_id' => request()->route('semester_id'),
+			'urut' => request()->query('urut') === 'peringkat' ? 'peringkat' : 'nama', // urutan baris: nama (bawaan) | peringkat
 		])->download($nama_file);
     }
 	public function pengguna($data, $sekolah_id, $semester_id){
