@@ -18,8 +18,6 @@ use App\Exports\TemplateSumatifAkhirSemester;
 use App\Exports\TemplateNilaiAkhir;
 use App\Exports\LeggerNilaiKurmerExport;
 use Maatwebsite\Excel\Facades\Excel;
-use Rap2hpoutre\FastExcel\FastExcel;
-use Hash;
 
 class DownloadController extends Controller
 {
@@ -189,28 +187,4 @@ class DownloadController extends Controller
 			'urut' => request()->query('urut') === 'peringkat' ? 'peringkat' : 'nama', // urutan baris: nama (bawaan) | peringkat
 		])->download($nama_file);
     }
-	public function pengguna($data, $sekolah_id, $semester_id){
-		$semester = Semester::find($semester_id);
-		$users = User::where(function($query) use ($semester, $sekolah_id, $data){
-			if($data == 'ptk'){
-				$query->whereHasRole(['guru', 'tu'], $semester->nama);
-			} else {
-				$query->whereHasRole(['siswa'], $semester->nama);
-			}
-            $query->where('sekolah_id', $sekolah_id);
-        })->orderBy('name')->get();
-		$output = [];
-		foreach($users as $user){
-			$result = [];
-			$password = NULL;
-			if (Hash::check($user->default_password, $user->password)) {
-    			$password = $user->default_password;
-			}
-			$result['nama'] = $user->name;
-			$result['email'] = $user->email;
-			$result['password'] = $password;
-			$output[] = $result;
-		}
-		return (new FastExcel($output))->download('pengguna-'.$data.'.xlsx');
-	}
 }

@@ -140,8 +140,27 @@ const confirmGenerate = async (val) => {
       }
     })
   } else {
-    generateUserDialog.value = false
-    window.open(`/downloads/pengguna/${val}/${$user.sekolah_id}/${$semester.semester_id}`, `_blank`);
+    // Lewat API (wajib login Admin) — rute /downloads/pengguna lama terbuka tanpa login padahal berisi password.
+    loading.value = true
+    try {
+      const res = await $api.raw('/setting/unduh-pengguna', {
+        query: { data: val, semester_id: $semester.semester_id },
+        responseType: 'blob',
+      })
+      const cocok = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get('content-disposition') ?? '')
+      const tautan = document.createElement('a')
+      tautan.href = URL.createObjectURL(res._data)
+      tautan.download = cocok ? decodeURIComponent(cocok[1]) : `Pengguna ${val === 'pd' ? 'Peserta Didik' : 'PTK'}.xlsx`
+      tautan.click()
+      setTimeout(() => URL.revokeObjectURL(tautan.href), 10000)
+      generateUserDialog.value = false
+    } catch (error) {
+      generateUserDialog.value = false
+      notif.value = { color: 'error', title: 'Gagal!', text: 'Daftar pengguna gagal diunduh. Coba lagi.' }
+      isAlertDialogVisible.value = true
+    } finally {
+      loading.value = false
+    }
   }
 }
 // Satu password default untuk semua akun PTK (guru/TU) — akun admin yang sedang login tidak ikut diubah.
@@ -607,7 +626,10 @@ const masukSebagai = async () => {
           <h6 class="text-lg font-weight-medium">
             {{ generateTitle }}
           </h6>
-          <p>Silahkan Pilih Jenis Akun</p>
+          <p class="mb-0">Silahkan Pilih Jenis Akun</p>
+          <p v-if="dialogValue !== 'new'" class="text-caption text-medium-emphasis mt-1 mb-0">
+            Excel berisi Nama, Username, Password bawaan (bila belum diganti) &amp; keterangannya.
+          </p>
         </VCardText>
 
         <VCardText class="d-flex align-center justify-center gap-2">

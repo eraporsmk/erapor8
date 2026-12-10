@@ -69,6 +69,7 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::post('generate-pengguna', [SettingController::class, 'generate_pengguna']);
         Route::post('login-sebagai', [SettingController::class, 'login_sebagai']);
         Route::post('password-ptk', [SettingController::class, 'password_ptk']);
+        Route::get('unduh-pengguna', [SettingController::class, 'unduh_pengguna']);
         Route::post('reset-setting', [SettingController::class, 'reset_setting']);
         Route::get('/unduhan', [SettingController::class, 'unduhan']);
         Route::get('/changelog', [SettingController::class, 'changelog']);

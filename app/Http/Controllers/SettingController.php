@@ -6,6 +6,9 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use App\Services\PasswordBawaan;
+use App\Exports\PenggunaExport;
+use App\Models\AnggotaRombel;
+use Maatwebsite\Excel\Facades\Excel;
 use App\Services\DumpPostgres;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
@@ -477,6 +480,84 @@ class SettingController extends Controller
         $roles = Role::whereNotIn('id', [1,2,6])->get();
         return response()->json(['status' => 'success', 'data' => $data, 'roles' => $roles]);
     }
+    /**
+     * GET api/setting/unduh-pengguna?data=ptk|pd — Excel pengguna sekolah admin (pengganti /downloads/pengguna yang
+     * dulu terbuka tanpa login padahal berisi password). Password tampil hanya bila masih password bawaan
+     * (PasswordBawaan, ber-cache; isi cache akun lama: `php artisan pengguna:cek-password-bawaan`).
+     */
+    public function unduh_pengguna(){
+        $semester = Semester::find(request()->semester_id);
+        $admin = request()->user();
+        if(!$semester || !$admin->hasRole('admin', $semester->nama)){
+            return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Hanya Administrator yang boleh mengunduh daftar pengguna.'], 403);
+        }
+        @set_time_limit(300);
+        $ptk = request()->data !== 'pd';
+        $sekolah = Sekolah::find($admin->sekolah_id);
+        $users = User::where('sekolah_id', $admin->sekolah_id)
+            ->whereHasRole($ptk ? ['guru', 'tu'] : ['siswa'], $semester->nama)
+            ->get(['user_id', 'name', 'email', 'nuptk', 'nisn', 'password', 'default_password', 'guru_id', 'peserta_didik_id']);
+        $status = function ($user) {
+            if (!$user->default_password) {
+                return ['', 'Belum ada password bawaan'];
+            }
+            return PasswordBawaan::cek($user->password, $user->default_password)
+                ? [$user->default_password, 'Password bawaan']
+                : ['', 'Sudah diganti pengguna'];
+        };
+        if ($ptk) {
+            $tu = User::where('sekolah_id', $admin->sekolah_id)->whereHasRole('tu', $semester->nama)->pluck('user_id')->flip();
+            $wali = RombonganBelajar::where('sekolah_id', $admin->sekolah_id)->where('semester_id', $semester->semester_id)
+                ->where('jenis_rombel', 1)->whereNotNull('guru_id')->orderBy('nama')->get(['guru_id', 'nama'])
+                ->groupBy('guru_id')->map(fn ($r) => $r->pluck('nama')->implode(', '));
+            $kolom = [
+                ['label' => 'Nama', 'lebar' => 36], ['label' => 'NUPTK', 'lebar' => 20], ['label' => 'Peran', 'lebar' => 28],
+                ['label' => 'Username / Email', 'lebar' => 34], ['label' => 'Password', 'lebar' => 16], ['label' => 'Keterangan', 'lebar' => 26],
+            ];
+            $baris = $users->sortBy(fn ($u) => mb_strtolower($u->name))->map(function ($u) use ($tu, $wali, $status) {
+                [$password, $ket] = $status($u);
+                $peran = isset($tu[$u->user_id]) ? 'Tenaga Kependidikan' : 'Guru';
+                if ($u->guru_id && isset($wali[$u->guru_id])) {
+                    $peran .= ' · Wali Kelas ' . $wali[$u->guru_id];
+                }
+                return [$u->name, $u->nuptk, $peran, $u->email, $password, $ket];
+            })->values()->all();
+            $kolomPassword = 4;
+        } else {
+            $kelas = AnggotaRombel::join('rombongan_belajar as r', 'r.rombongan_belajar_id', '=', 'anggota_rombel.rombongan_belajar_id')
+                ->join('peserta_didik as p', 'p.peserta_didik_id', '=', 'anggota_rombel.peserta_didik_id')
+                ->where('anggota_rombel.semester_id', $semester->semester_id)->where('r.jenis_rombel', 1)
+                ->where('r.sekolah_id', $admin->sekolah_id)->whereNull('r.deleted_at')
+                ->get(['anggota_rombel.peserta_didik_id', 'r.nama as kelas', 'r.tingkat', 'p.no_induk', 'p.nisn'])
+                ->keyBy('peserta_didik_id');
+            $kolom = [
+                ['label' => 'Kelas', 'lebar' => 12], ['label' => 'Nama', 'lebar' => 36], ['label' => 'NISN', 'lebar' => 14],
+                ['label' => 'NIS', 'lebar' => 12], ['label' => 'Username / Email', 'lebar' => 32], ['label' => 'Password', 'lebar' => 14],
+                ['label' => 'Keterangan', 'lebar' => 26],
+            ];
+            $baris = $users->sortBy(fn ($u) => [
+                isset($kelas[$u->peserta_didik_id]) ? 0 : 1,
+                (int) ($kelas[$u->peserta_didik_id]->tingkat ?? 99),
+                $kelas[$u->peserta_didik_id]->kelas ?? '',
+                mb_strtolower($u->name),
+            ])->map(function ($u) use ($kelas, $status) {
+                [$password, $ket] = $status($u);
+                $k = $kelas[$u->peserta_didik_id] ?? null;
+                return [$k->kelas ?? '-', $u->name, $k->nisn ?? $u->nisn, $k->no_induk ?? '', $u->email, $password, $ket];
+            })->values()->all();
+            $kolomPassword = 5;
+        }
+        $jenis = $ptk ? 'PTK' : 'Peserta Didik';
+        $catatan = 'Password hanya ditampilkan untuk akun yang belum mengganti password bawaan. Akun "Sudah diganti pengguna" '
+            . 'dapat direset dari Pengaturan → Akses Pengguna. Simpan berkas ini dengan aman karena berisi password.';
+        $nama = str_replace(['/', '\\'], '-', "Pengguna {$jenis} - " . ($sekolah->nama ?? 'Sekolah') . " - {$semester->nama}") . '.xlsx';
+        Log::info('Unduh daftar pengguna', ['admin' => $admin->email, 'jenis' => $jenis, 'jumlah' => count($baris)]);
+        return Excel::download(new PenggunaExport(
+            'DAFTAR PENGGUNA ' . strtoupper($jenis),
+            ($sekolah->nama ?? '') . ' · Tahun Pelajaran ' . $semester->nama,
+            $kolom, $baris, $catatan, $kolomPassword
+        ), $nama);
+    }
     /** Lihat App\Services\PasswordBawaan (dipakai juga /referensi/peserta-didik). */
     private function passwordBawaan(?string $hash, ?string $bawaan): bool {
         return PasswordBawaan::cek($hash, $bawaan);
@@ -546,12 +627,14 @@ class SettingController extends Controller
             ], 422);
         }
         $password = request()->password;
+        $hash = bcrypt($password);
+        PasswordBawaan::ingat($hash, $password, true);
         $jumlah = User::where('sekolah_id', $admin->sekolah_id)
             ->whereNotNull('guru_id')
             ->where('user_id', '<>', $admin->user_id)
             ->whereHasRole(['guru', 'tu'], $semester->nama)
             ->update([
-                'password' => bcrypt($password),
+                'password' => $hash,
                 'password_dapo' => md5($password),
                 'default_password' => $password,
             ]);
@@ -605,6 +688,7 @@ class SettingController extends Controller
             }
             $user->password = bcrypt($user->default_password);
             $update = $user->save();
+            PasswordBawaan::ingat($user->password, $user->default_password, true);
         }
         if($update){
             $data = [
@@ -689,6 +773,7 @@ class SettingController extends Controller
 						'guru_id'	=> $d->guru_id,
 						'default_password' => $new_password,
                     ]);
+                    PasswordBawaan::ingat($user->password, $new_password, true);
                 }
                 $user->removeRoles($all_role, request()->periode_aktif);
                 if($jenis_tu->contains($d->jenis_ptk_id)){
@@ -789,6 +874,7 @@ class SettingController extends Controller
 						'peserta_didik_id'	=> $d->peserta_didik_id,
 						'default_password' => $new_password,
                     ]);
+                    PasswordBawaan::ingat($user->password, $new_password, true);
                 } elseif(!$user->email){
                     $user_email = $this->check_email($d, 'peserta_didik_id');
                     $user->email = $user_email;
