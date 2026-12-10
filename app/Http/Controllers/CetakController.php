@@ -366,7 +366,12 @@ class CetakController extends Controller
 	}
 	public function rapor_pelengkap(){
 		$pd = PesertaDidik::with([
-			'sekolah',
+			// Kepala sekolah semester rapor (tabel kasek) untuk kolom tanda tangan Keterangan Pindah Sekolah.
+			'sekolah' => function($query){
+				$query->with(['kepala_sekolah' => function($query){
+					$query->where('semester_id', request()->route('semester_id'));
+				}]);
+			},
 			'anggota_rombel' => function($query){
 				$query->with(['prestasi']);
 				$query->withWhereHas('rombongan_belajar', function($query){
@@ -377,6 +382,7 @@ class CetakController extends Controller
 		])->find(request()->route('peserta_didik_id')) ?? abort(response('Siswa tidak ditemukan (mungkin sudah keluar / dihapus saat sinkron Dapodik).', 404));
 		$params = [
 			'pd' => $pd,
+			...$this->kepsekPindahSekolah($pd),
 		];
 		$pdf = PDF::loadView('cetak.blank', $params, [], [
 			'format' => 'A4',
@@ -394,6 +400,24 @@ class CetakController extends Controller
 		$rapor_pendukung = view('cetak.rapor_pendukung', $params);
 		$pdf->getMpdf()->WriteHTML($rapor_pendukung);
 		return $pdf->stream($general_title.'-LAMPIRAN.pdf');
+	}
+	/**
+	 * Kolom tanda tangan Kepala Sekolah di lembar Keterangan Pindah Sekolah (rapor pelengkap).
+	 * Diatur Admin di Pengaturan Umum (per sekolah, bawaan MATI = garis kosong untuk diisi tangan):
+	 * - pindah_nama_kepsek : tampilkan nama & NIP kepala sekolah semester rapor (tabel kasek)
+	 * - pindah_ttd_kepsek  : tampilkan scan TTD kepala sekolah (setting ttd_kepsek semester rapor)
+	 */
+	private function kepsekPindahSekolah(PesertaDidik $pd): array
+	{
+		$semester_id = request()->route('semester_id');
+		$ttd = get_setting('pindah_ttd_kepsek', $pd->sekolah_id) === '1'
+			? get_setting('ttd_kepsek', $pd->sekolah_id, $semester_id)
+			: NULL;
+		return [
+			'kepsek' => get_setting('pindah_nama_kepsek', $pd->sekolah_id) === '1' ? $pd->sekolah?->kepala_sekolah : NULL,
+			// Tinggi gambar dipatok 15 mm di Blade (ukuran ttd_tinggi untuk cover terlalu besar: 4 baris tak muat 1 halaman).
+			'ttd_kepsek' => ($ttd && is_file(public_path('.'.$ttd))) ? ['path' => public_path('.'.$ttd)] : NULL,
+		];
 	}
 	public function rapor_pkl()
     {

@@ -27,6 +27,8 @@ const form = ref({
   ttd_lebar: undefined,
   ttd_top: undefined,
   ttd_left: undefined,
+  pindah_ttd_kepsek: false,
+  pindah_nama_kepsek: false,
 })
 onMounted(async () => {
   await fetchData();
@@ -75,6 +77,8 @@ const fetchData = async () => {
     form.value.ttd_lebar = getData.ttd_lebar
     form.value.ttd_top = getData.ttd_top
     form.value.ttd_left = getData.ttd_left
+    form.value.pindah_ttd_kepsek = !!getData.pindah_ttd_kepsek
+    form.value.pindah_nama_kepsek = !!getData.pindah_nama_kepsek
     if (getData.logo_sekolah) {
       logo_sekolah.value = getData.logo_sekolah
     }
@@ -127,6 +131,8 @@ const submitForm = async () => {
   dataForm.append('ttd_tinggi', (form.value.ttd_tinggi) ? form.value.ttd_tinggi : '');
   dataForm.append('ttd_top', (form.value.ttd_top) ? form.value.ttd_top : '');
   dataForm.append('ttd_left', (form.value.ttd_left) ? form.value.ttd_left : '');
+  dataForm.append('pindah_ttd_kepsek', form.value.pindah_ttd_kepsek ? '1' : '0');
+  dataForm.append('pindah_nama_kepsek', form.value.pindah_nama_kepsek ? '1' : '0');
   dataForm.append('semester_id', form.value.semester_id);
   dataForm.append('sekolah_id', $user.sekolah_id);
   dataForm.append('semester_aktif', $semester.semester_id);
@@ -259,6 +265,16 @@ const resetSetting = async (data, perSekolah = false) => {
                 <VCol cols="12" md="6">
                   <AppTextField v-model="form.ttd_left" label="Minus Margin Kiri Scan TTD Kepala Sekolah"
                     placeholder="Minus Margin Kiri Scan TTD Kepala Sekolah" :error-messages="errors.ttd_left" />
+                </VCol>
+                <VCol cols="12">
+                  <h6 class="text-h6 mb-1">Lembar Keterangan Pindah Sekolah</h6>
+                  <p class="text-body-2 mb-2">
+                    Kolom tanda tangan Kepala Sekolah di rapor pelengkap. Bila mati, kolom tetap berupa garis kosong
+                    untuk diisi tangan.
+                  </p>
+                  <VSwitch v-model="form.pindah_ttd_kepsek" label="Tampilkan Scan TTD Kepala Sekolah" hide-details
+                    class="mb-2" />
+                  <VSwitch v-model="form.pindah_nama_kepsek" label="Tampilkan Nama & NIP Kepala Sekolah" hide-details />
                 </VCol>
                 <VCol cols="12" class="d-flex gap-4">
                   <VBtn type="submit">

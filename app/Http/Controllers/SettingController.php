@@ -80,6 +80,9 @@ class SettingController extends Controller
                 'kepala_sekolah' => ($sekolah->kepala_sekolah) ? $sekolah->kepala_sekolah->guru_id : $sekolah->guru_id,
                 'jabatan' => get_setting('jabatan', request()->sekolah_id, request()->semester_id),
                 'zona' => get_setting('zona', request()->sekolah_id),
+                // Lembar Keterangan Pindah Sekolah (rapor pelengkap): bawaan MATI
+                'pindah_ttd_kepsek' => get_setting('pindah_ttd_kepsek', request()->sekolah_id) === '1',
+                'pindah_nama_kepsek' => get_setting('pindah_nama_kepsek', request()->sekolah_id) === '1',
                 'data_guru' => Ptk::where(function($query) use ($jenis_ptk){
                     $query->where('sekolah_id', request()->sekolah_id);
                     $query->whereIn('jenis_ptk_id', $jenis_ptk);
@@ -391,6 +394,20 @@ class SettingController extends Controller
             $logo_sekolah = '/storage/images/'.basename($logo);
         }
         //$sekolah->guru_id = $request->kepala_sekolah;
+        // Togel lembar Keterangan Pindah Sekolah (per sekolah, tanpa semester): '1' = tampil, '0' = garis kosong.
+        foreach(['pindah_ttd_kepsek', 'pindah_nama_kepsek'] as $kunci){
+            if($request->has($kunci)){
+                Setting::updateOrCreate(
+                    [
+                        'key' => $kunci,
+                        'sekolah_id' => $request->sekolah_id,
+                    ],
+                    [
+                        'value' => $request->boolean($kunci) ? '1' : '0',
+                    ]
+                );
+            }
+        }
         Kasek::updateOrCreate(
             [
                 'sekolah_id' => $request->sekolah_id,

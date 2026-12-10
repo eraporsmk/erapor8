@@ -186,34 +186,34 @@
     $extend = str_replace(' ', '', $extend);
     ?>
     {{--
-        Kotak Pas Foto 3 x 4 dipisah dari kolom tanda tangan (tabel sendiri berukuran tetap 20 x 27 mm, rasio 3:4),
-        supaya ukuran gambar tanda tangan (ttd_tinggi/ttd_lebar) tidak lagi ikut membesarkan kotak foto.
-        Dulu kotak memakai rowspan di tabel yang sama dengan baris tanda tangan.
+        Kotak Pas Foto ukuran asli 3 x 4 cm (30 x 40 mm), tabel sendiri berukuran tetap: ukuran gambar tanda tangan
+        (ttd_tinggi/ttd_lebar) tidak ikut membesarkan kotak foto. Kolom foto rata kanan & langsung bersebelahan dengan
+        blok tanda tangan (dulu ada kolom kosong 15% di antaranya). Lebar isi halaman A4 = 180 mm:
+        23% kosong | 20% foto (36 mm) | 7% "Plh."/"Plt." | 50% tanda tangan.
     --}}
-    <table width="100%" style="margin-top:50px;">
+    <table width="100%" style="margin-top:30px;">
         <tr>
-            <td style="width: 15%;padding:5px;"></td>
-            {{-- vertical-align:middle = kotak foto di tengah tinggi blok tanda tangan, tidak sejajar baris tanggal --}}
-            <td style="width: 15%;padding:5px; vertical-align:middle;" align="center">
-                <table style="border-collapse:collapse; width:20mm;">
+            <td style="width: 23%;"></td>
+            <td style="width: 20%; padding:0 3mm 0 0; vertical-align:middle;" align="right">
+                <table style="border-collapse:collapse; width:30mm;">
                     <tr>
                         {{-- Foto siswa tampil bila Admin menyalakan "Tampilkan foto di rapor" (setting foto_rapor) dan siswa punya foto. --}}
                         @if ($fotoRapor = (FotoSiswa::tampilDiRapor($pd->sekolah_id) ? FotoSiswa::pathCetak($pd) : null))
-                            <td style="width:20mm; height:27mm; border:1px solid #000000; padding:0;">
-                                <img src="{{ $fotoRapor }}" style="width:20mm; height:27mm;" />
+                            <td style="width:30mm; height:40mm; border:1px solid #000000; padding:0;">
+                                <img src="{{ $fotoRapor }}" style="width:30mm; height:40mm;" />
                             </td>
                         @else
-                            <td style="width:20mm; height:27mm; border:1px solid #000000; text-align:center; vertical-align:middle;">
+                            <td style="width:30mm; height:40mm; border:1px solid #000000; text-align:center; vertical-align:middle;">
                                 Pas Foto<br>3 x 4
                             </td>
                         @endif
                     </tr>
                 </table>
             </td>
-            <td style="width: 15%;padding-right:0px; vertical-align:top;" class="text-right">
+            <td style="width: 7%; padding-right:0px; vertical-align:top;" class="text-right">
                 <br>{{ $extend }}
             </td>
-            <td style="width: 50%;padding:5px; vertical-align:top;">
+            <td style="width: 50%; padding:5px; vertical-align:top;">
                 <div style="padding-bottom:5px;">
                     {{ str_replace('Kab. ', '', $pd->sekolah->kabupaten) }},
                     {{ $pd->diterima }}<br />{{ $jabatan }}
@@ -226,7 +226,13 @@
                             class="ttd_kepsek">
                     </div>
                 @else
-                    <div style="height:80px;">&nbsp;</div>
+                    {{-- Ruang tanda tangan basah. mPDF mengabaikan height pada <div> kosong (dulu nama kepsek jadi menempel
+                         ke "Kepala Sekolah"), tinggi sel tabel dipatuhi. --}}
+                    <table style="border-collapse:collapse;">
+                        <tr>
+                            <td style="height:22mm;">&nbsp;</td>
+                        </tr>
+                    </table>
                 @endif
                 <div style="padding-top:5px;">
                 <strong><u>
