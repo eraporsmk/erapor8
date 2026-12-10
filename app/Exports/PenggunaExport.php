@@ -22,6 +22,7 @@ use PhpOffice\PhpSpreadsheet\Worksheet\PageSetup;
  *
  * @param array<int, array{label:string, lebar:int}> $kolom
  * @param array<int, array<int, string|int|null>> $baris  satu baris = nilai per kolom (tanpa No)
+ * @param string $namaSheet nama sheet (PenggunaWorkbook: satu sheet per rombel)
  * @param int|null $kolomPassword indeks kolom (0-based, tanpa No) berisi password → huruf monospace
  */
 class PenggunaExport extends DefaultValueBinder implements FromArray, WithEvents, WithTitle, WithCustomValueBinder
@@ -36,6 +37,7 @@ class PenggunaExport extends DefaultValueBinder implements FromArray, WithEvents
         private readonly string $catatan,
         private readonly ?int $kolomPassword = null,
         private readonly ?string $ringkasan = null,
+        private readonly string $namaSheet = 'Pengguna',
     ) {}
 
     public function array(): array
@@ -57,7 +59,9 @@ class PenggunaExport extends DefaultValueBinder implements FromArray, WithEvents
 
     public function title(): string
     {
-        return 'Pengguna';
+        // Nama sheet Excel: maks 31 huruf, tanpa : \ / ? * [ ]
+        $nama = trim(str_replace([':', '\\', '/', '?', '*', '[', ']'], '-', $this->namaSheet));
+        return mb_substr($nama !== '' ? $nama : 'Pengguna', 0, 31);
     }
 
     public function bindValue(Cell $cell, $value): bool

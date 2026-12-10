@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use App\Services\PasswordBawaan;
 use App\Exports\PenggunaExport;
+use App\Exports\PenggunaWorkbook;
 use App\Models\AnggotaRombel;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Services\DumpPostgres;
@@ -456,34 +457,75 @@ class SettingController extends Controller
      * pencarian dikelompokkan, dan status password bawaan dihitung di server (di-cache per hash) tanpa
      * mengirim hash password ke browser.
      */
+    /**
+     * GET api/setting/users — daftar Akses Pengguna. `jenis`: ptk (guru/TU periode aktif) | pd (siswa aktif =
+     * anggota rombel reguler semester ini, opsional `rombongan_belajar_id`); tanpa `jenis` = perilaku lama (campur).
+     * PD sengaja tidak memakai peran 'siswa': peran tercatat di periode saat akun dibuat, sehingga bisa kosong.
+     */
     public function users(){
         $periode = request()->periode_aktif;
         $team = Team::where('name', $periode)->first();
         $cari = trim((string) request()->q);
         $peran = request()->role_id;
+        $jenis = request()->jenis;
+        $sekolahId = request()->sekolah_id;
+        $semesterId = request()->semester_id ?: Semester::where('nama', $periode)->value('semester_id');
         $urut = in_array(request()->sortby, ['name', 'email', 'nuptk', 'nisn'], true) ? request()->sortby : 'name';
         $arah = strtolower((string) request()->sortbydesc) === 'desc' ? 'desc' : 'asc';
         $data = User::with(['roles' => function($query) use ($team){
             $query->wherePivot('team_id', $team?->id);
-        }])->where('sekolah_id', request()->sekolah_id)
-        ->whereHasRole(['guru', 'siswa', 'tu'], $periode)
-        ->when($peran && $peran !== 'all', fn ($query) => $query->whereHasRole($peran, $periode))
+        }])->where('sekolah_id', $sekolahId)
+        ->when($jenis === 'pd', fn ($query) => $query->whereIn('peserta_didik_id',
+            $this->anggotaAktif($sekolahId, $semesterId, request()->rombongan_belajar_id)->select('anggota_rombel.peserta_didik_id')))
+        ->when($jenis === 'ptk', fn ($query) => $query->whereHasRole(['guru', 'tu'], $periode))
+        ->when(!in_array($jenis, ['ptk', 'pd'], true), fn ($query) => $query->whereHasRole(['guru', 'siswa', 'tu'], $periode))
+        ->when($jenis !== 'pd' && $peran && $peran !== 'all', fn ($query) => $query->whereHasRole($peran, $periode))
         ->when($cari !== '', function($query) use ($cari){
             $pola = '%' . $cari . '%';
             $query->where(fn ($q) => $q->where('name', 'ILIKE', $pola)->orWhere('nuptk', 'ILIKE', $pola)
                 ->orWhere('nisn', 'ILIKE', $pola)->orWhere('email', 'ILIKE', $pola));
         })->orderBy($urut, $arah)->paginate(request()->per_page);
-        $data->getCollection()->each(function ($user) {
+        $kelas = $jenis === 'pd'
+            ? $this->anggotaAktif($sekolahId, $semesterId)->whereIn('anggota_rombel.peserta_didik_id', $data->getCollection()->pluck('peserta_didik_id'))
+                ->pluck('r.nama', 'anggota_rombel.peserta_didik_id')
+            : collect();
+        $data->getCollection()->each(function ($user) use ($kelas) {
             $user->password_bawaan = $this->passwordBawaan($user->password, $user->default_password);
+            $user->kelas = $kelas[$user->peserta_didik_id] ?? null;
             $user->makeHidden('password');
         });
         $roles = Role::whereNotIn('id', [1,2,6])->get();
-        return response()->json(['status' => 'success', 'data' => $data, 'roles' => $roles]);
+        $hasil = ['status' => 'success', 'data' => $data, 'roles' => $roles];
+        if (in_array($jenis, ['ptk', 'pd'], true)) {
+            // Ringkasan untuk tab & pilihan rombel (ringan: 3 query agregat)
+            $aktif = $this->anggotaAktif($sekolahId, $semesterId);
+            $berakun = User::where('sekolah_id', $sekolahId)->whereIn('peserta_didik_id', (clone $aktif)->select('anggota_rombel.peserta_didik_id'));
+            $hasil['ringkasan'] = [
+                'ptk' => User::where('sekolah_id', $sekolahId)->whereHasRole(['guru', 'tu'], $periode)->count(),
+                'pd' => $berakun->count(),
+                'pd_aktif' => (clone $aktif)->distinct()->count('anggota_rombel.peserta_didik_id'),
+            ];
+            $hasil['rombel'] = RombonganBelajar::where('sekolah_id', $sekolahId)->where('semester_id', $semesterId)
+                ->where('jenis_rombel', 1)->withCount('anggota_rombel')->orderBy('tingkat')->orderBy('nama')
+                ->get(['rombongan_belajar_id', 'nama', 'tingkat'])
+                ->map(fn ($r) => ['value' => $r->rombongan_belajar_id, 'nama' => $r->nama, 'title' => $r->nama . ' (' . $r->anggota_rombel_count . ' siswa)']);
+        }
+        return response()->json($hasil);
+    }
+    /** Anggota rombel reguler (jenis 1) semester ini di sekolah ini; alias tabel rombel = r. */
+    private function anggotaAktif(?string $sekolahId, ?string $semesterId, ?string $rombelId = null)
+    {
+        return AnggotaRombel::join('rombongan_belajar as r', 'r.rombongan_belajar_id', '=', 'anggota_rombel.rombongan_belajar_id')
+            ->where('anggota_rombel.semester_id', $semesterId)->where('r.jenis_rombel', 1)
+            ->where('r.sekolah_id', $sekolahId)->whereNull('r.deleted_at')
+            ->when($rombelId, fn ($q) => $q->where('r.rombongan_belajar_id', $rombelId));
     }
     /**
-     * GET api/setting/unduh-pengguna?data=ptk|pd — Excel pengguna sekolah admin (pengganti /downloads/pengguna yang
-     * dulu terbuka tanpa login padahal berisi password). Password tampil hanya bila masih password bawaan
-     * (PasswordBawaan, ber-cache; isi cache akun lama: `php artisan pengguna:cek-password-bawaan`).
+     * GET api/setting/unduh-pengguna?data=ptk|pd[&rombongan_belajar_id=] — Excel akun pengguna sekolah admin
+     * (pengganti /downloads/pengguna yang dulu terbuka tanpa login padahal berisi password).
+     * PD: satu rombel = satu berkas kecil; tanpa rombel = satu berkas, satu sheet per rombel.
+     * Password tampil hanya bila masih password bawaan (PasswordBawaan, ber-cache;
+     * isi cache akun lama: `php artisan pengguna:cek-password-bawaan`).
      */
     public function unduh_pengguna(){
         $semester = Semester::find(request()->semester_id);
@@ -492,10 +534,14 @@ class SettingController extends Controller
             return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Hanya Administrator yang boleh mengunduh daftar pengguna.'], 403);
         }
         @set_time_limit(300);
-        $ptk = request()->data !== 'pd';
         $sekolah = Sekolah::find($admin->sekolah_id);
+        $namaSekolah = $sekolah->nama ?? 'Sekolah';
+        $subjudul = $namaSekolah . ' · Tahun Pelajaran ' . $semester->nama;
         $kolomUser = ['user_id', 'name', 'email', 'nuptk', 'nisn', 'password', 'default_password', 'guru_id', 'peserta_didik_id'];
         $status = function ($user) {
+            if (!$user) {
+                return ['', 'Belum punya akun (Generate Akun PD)'];
+            }
             if (!$user->default_password) {
                 return ['', 'Belum ada password bawaan'];
             }
@@ -503,16 +549,16 @@ class SettingController extends Controller
                 ? [$user->default_password, 'Password bawaan']
                 : ['', 'Sudah diganti pengguna'];
         };
-        if ($ptk) {
+        $catatan = 'Password hanya ditampilkan untuk akun yang belum mengganti password bawaan. Akun "Sudah diganti pengguna" '
+            . 'dapat direset dari Pengaturan → Akses Pengguna. Simpan berkas ini dengan aman karena berisi password.';
+        $berkas = fn (string $bagian) => str_replace(['/', '\\'], '-', "Akun {$bagian} - {$namaSekolah} - {$semester->nama}") . '.xlsx';
+
+        if (request()->data !== 'pd') {
             $users = User::where('sekolah_id', $admin->sekolah_id)->whereHasRole(['guru', 'tu'], $semester->nama)->get($kolomUser);
             $tu = User::where('sekolah_id', $admin->sekolah_id)->whereHasRole('tu', $semester->nama)->pluck('user_id')->flip();
             $wali = RombonganBelajar::where('sekolah_id', $admin->sekolah_id)->where('semester_id', $semester->semester_id)
                 ->where('jenis_rombel', 1)->whereNotNull('guru_id')->orderBy('nama')->get(['guru_id', 'nama'])
                 ->groupBy('guru_id')->map(fn ($r) => $r->pluck('nama')->implode(', '));
-            $kolom = [
-                ['label' => 'Nama', 'lebar' => 36], ['label' => 'NUPTK', 'lebar' => 20], ['label' => 'Peran', 'lebar' => 28],
-                ['label' => 'Username / Email', 'lebar' => 34], ['label' => 'Password', 'lebar' => 16], ['label' => 'Keterangan', 'lebar' => 26],
-            ];
             $baris = $users->sortBy(fn ($u) => mb_strtolower($u->name))->map(function ($u) use ($tu, $wali, $status) {
                 [$password, $ket] = $status($u);
                 $peran = isset($tu[$u->user_id]) ? 'Tenaga Kependidikan' : 'Guru';
@@ -521,46 +567,44 @@ class SettingController extends Controller
                 }
                 return [$u->name, $u->nuptk, $peran, $u->email, $password, $ket];
             })->values()->all();
-            $kolomPassword = 4;
             $bawaan = collect($baris)->filter(fn ($r) => $r[4] !== '')->count();
-            $ringkasan = count($baris) . ' PTK · ' . $bawaan . ' masih memakai password bawaan';
-        } else {
-            $kelas = AnggotaRombel::join('rombongan_belajar as r', 'r.rombongan_belajar_id', '=', 'anggota_rombel.rombongan_belajar_id')
-                ->join('peserta_didik as p', 'p.peserta_didik_id', '=', 'anggota_rombel.peserta_didik_id')
-                ->where('anggota_rombel.semester_id', $semester->semester_id)->where('r.jenis_rombel', 1)
-                ->where('r.sekolah_id', $admin->sekolah_id)->whereNull('r.deleted_at')
-                ->get(['anggota_rombel.peserta_didik_id', 'r.nama as kelas', 'r.tingkat', 'p.nama', 'p.no_induk', 'p.nisn'])
-                ->keyBy('peserta_didik_id');
-            // PD = SEMUA siswa aktif (anggota rombel reguler semester ini), termasuk yang belum punya akun —
-            // bukan dari peran 'siswa' (peran tercatat di periode saat akun dibuat, whereHasRole periode berjalan bisa kosong).
-            $akun = User::where('sekolah_id', $admin->sekolah_id)->whereIn('peserta_didik_id', $kelas->keys()->all())
-                ->get($kolomUser)->keyBy('peserta_didik_id');
-            $kolom = [
-                ['label' => 'Kelas', 'lebar' => 12], ['label' => 'Nama', 'lebar' => 36], ['label' => 'NISN', 'lebar' => 14],
-                ['label' => 'NIS', 'lebar' => 12], ['label' => 'Username / Email', 'lebar' => 32], ['label' => 'Password', 'lebar' => 14],
-                ['label' => 'Keterangan', 'lebar' => 30],
-            ];
-            $baris = $kelas->sortBy(fn ($k) => [(int) $k->tingkat, $k->kelas, mb_strtolower($k->nama)])
-                ->map(function ($k) use ($akun, $status) {
-                    $u = $akun[$k->peserta_didik_id] ?? null;
-                    [$password, $ket] = $u ? $status($u) : ['', 'Belum punya akun (Generate Pengguna)'];
-                    return [$k->kelas, $k->nama, $k->nisn ?: $u?->nisn, $k->no_induk, $u?->email, $password, $ket];
-                })->values()->all();
-            $berakun = $akun->count();
-            $ringkasan = count($baris) . ' siswa aktif · ' . $berakun . ' punya akun'
-                . (count($baris) > $berakun ? ' · ' . (count($baris) - $berakun) . ' belum punya akun' : '');
-            $kolomPassword = 5;
+            Log::info('Unduh akun pengguna', ['admin' => $admin->email, 'jenis' => 'PTK', 'jumlah' => count($baris)]);
+            return Excel::download(new PenggunaExport('DAFTAR AKUN PTK', $subjudul, [
+                ['label' => 'Nama', 'lebar' => 36], ['label' => 'NUPTK', 'lebar' => 20], ['label' => 'Peran', 'lebar' => 28],
+                ['label' => 'Username / Email', 'lebar' => 34], ['label' => 'Password', 'lebar' => 16], ['label' => 'Keterangan', 'lebar' => 34],
+            ], $baris, $catatan, 4, count($baris) . ' PTK · ' . $bawaan . ' masih memakai password bawaan', 'Akun PTK'), $berkas('PTK'));
         }
-        $jenis = $ptk ? 'PTK' : 'Peserta Didik';
-        $catatan = 'Password hanya ditampilkan untuk akun yang belum mengganti password bawaan. Akun "Sudah diganti pengguna" '
-            . 'dapat direset dari Pengaturan → Akses Pengguna. Simpan berkas ini dengan aman karena berisi password.';
-        $nama = str_replace(['/', '\\'], '-', "Pengguna {$jenis} - " . ($sekolah->nama ?? 'Sekolah') . " - {$semester->nama}") . '.xlsx';
-        Log::info('Unduh daftar pengguna', ['admin' => $admin->email, 'jenis' => $jenis, 'jumlah' => count($baris)]);
-        return Excel::download(new PenggunaExport(
-            'DAFTAR PENGGUNA ' . strtoupper($jenis),
-            ($sekolah->nama ?? '') . ' · Tahun Pelajaran ' . $semester->nama,
-            $kolom, $baris, $catatan, $kolomPassword, $ringkasan
-        ), $nama);
+
+        // PD = siswa aktif (anggota rombel reguler semester ini), termasuk yang belum punya akun.
+        $siswa = $this->anggotaAktif($admin->sekolah_id, $semester->semester_id, request()->rombongan_belajar_id)
+            ->join('peserta_didik as p', 'p.peserta_didik_id', '=', 'anggota_rombel.peserta_didik_id')
+            ->get(['anggota_rombel.peserta_didik_id', 'r.nama as kelas', 'r.tingkat', 'p.nama', 'p.no_induk', 'p.nisn'])
+            ->unique('peserta_didik_id');
+        if ($siswa->isEmpty()) {
+            return response()->json(['color' => 'warning', 'title' => 'Kosong', 'text' => 'Tidak ada siswa aktif pada pilihan ini.'], 404);
+        }
+        $akun = User::where('sekolah_id', $admin->sekolah_id)->whereIn('peserta_didik_id', $siswa->pluck('peserta_didik_id')->all())
+            ->get($kolomUser)->keyBy('peserta_didik_id');
+        $kolom = [
+            ['label' => 'Nama', 'lebar' => 36], ['label' => 'NISN', 'lebar' => 14], ['label' => 'NIS', 'lebar' => 12],
+            ['label' => 'Username / Email', 'lebar' => 32], ['label' => 'Password', 'lebar' => 14], ['label' => 'Keterangan', 'lebar' => 34],
+        ];
+        $lembar = $siswa->sortBy(fn ($k) => [(int) $k->tingkat, $k->kelas, mb_strtolower($k->nama)])->groupBy('kelas')
+            ->map(function ($anggota, $kelas) use ($akun, $status, $kolom, $subjudul, $catatan) {
+                $baris = $anggota->map(function ($k) use ($akun, $status) {
+                    $u = $akun[$k->peserta_didik_id] ?? null;
+                    [$password, $ket] = $status($u);
+                    return [$k->nama, $k->nisn ?: $u?->nisn, $k->no_induk, $u?->email, $password, $ket];
+                })->values()->all();
+                $berakun = collect($baris)->filter(fn ($r) => $r[3])->count();
+                $ringkasan = count($baris) . ' siswa · ' . $berakun . ' punya akun'
+                    . (count($baris) > $berakun ? ' · ' . (count($baris) - $berakun) . ' belum punya akun' : '');
+                return new PenggunaExport('DAFTAR AKUN PESERTA DIDIK — KELAS ' . $kelas, $subjudul, $kolom, $baris, $catatan, 4, $ringkasan, $kelas);
+            })->values()->all();
+        Log::info('Unduh akun pengguna', ['admin' => $admin->email, 'jenis' => 'PD', 'rombel' => count($lembar), 'jumlah' => $siswa->count()]);
+        return count($lembar) === 1
+            ? Excel::download($lembar[0], $berkas('PD - ' . $siswa->first()->kelas))
+            : Excel::download(new PenggunaWorkbook($lembar), $berkas('PD - Semua Rombel'));
     }
     /** Lihat App\Services\PasswordBawaan (dipakai juga /referensi/peserta-didik). */
     private function passwordBawaan(?string $hash, ?string $bawaan): bool {

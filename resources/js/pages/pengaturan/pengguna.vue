@@ -7,53 +7,38 @@ definePage({
   },
 })
 
+// Dua tab terpisah: PTK (guru/TU, menurut hak akses periode ini) & Peserta Didik (siswa aktif = anggota rombel
+// reguler semester ini — bukan peran 'siswa', karena peran itu tercatat di periode saat akun dibuat).
+const tab = ref('ptk')
 const options = ref({
   page: 1,
   itemsPerPage: 10,
   searchQuery: '',
   selectedRole: null,
+  rombel: null,
   sortby: 'name',
   sortbydesc: 'ASC',
 });
-// Headers
-const headers = [
-  {
-    title: 'Pengguna',
-    key: 'name',
-    nowrap: true,
-  },
-  {
-    title: 'Jenis Pengguna',
-    key: 'roles',
-    sortable: false,
-  },
-  {
-    title: 'Terakhir Login',
-    key: 'login_terakhir',
-    sortable: false,
-  },
-  {
-    title: 'password',
-    key: 'password',
-    sortable: false,
-  },
-  {
-    title: 'Aksi',
-    key: 'actions',
-    align: 'center',
-    sortable: false,
-    nowrap: true,
-  },
-]
+const headers = computed(() => [
+  { title: 'Pengguna', key: 'name', nowrap: true },
+  tab.value === 'pd'
+    ? { title: 'Kelas', key: 'kelas', sortable: false, nowrap: true }
+    : { title: 'Hak Akses', key: 'roles', sortable: false },
+  { title: 'Terakhir Login', key: 'login_terakhir', sortable: false },
+  { title: 'Password', key: 'password', sortable: false },
+  { title: 'Aksi', key: 'actions', align: 'center', sortable: false, nowrap: true },
+])
 const users = ref([])
 const totalUsers = ref(0)
 const roles = ref([])
+const daftarRombel = ref([])
+const ringkasan = ref({ ptk: null, pd: null, pd_aktif: null })
+const belumBerakun = computed(() => Math.max((ringkasan.value.pd_aktif ?? 0) - (ringkasan.value.pd ?? 0), 0))
 const loadingTable = ref(false)
 onMounted(async () => {
   await fetchData();
 });
-// Dulu watch(options, {deep}) → fetch tiap ketikan + fetch ganda saat page direset. Kini pencarian ditunda
-// 400 ms; ganti cari/jenis pengguna kembali ke halaman 1 dengan SATU permintaan.
+// Pencarian ditunda 400 ms; ganti tab/cari/filter kembali ke halaman 1 dengan SATU permintaan.
 const keHalamanPertama = () => {
   if (options.value.page !== 1) options.value.page = 1 // watcher halaman yang memuat ulang
   else fetchData()
@@ -63,11 +48,17 @@ watch(() => options.value.searchQuery, () => {
   clearTimeout(tundaCari)
   tundaCari = setTimeout(keHalamanPertama, 400)
 })
-watch(() => options.value.selectedRole, keHalamanPertama)
+watch(() => [tab.value, options.value.selectedRole, options.value.rombel], keHalamanPertama)
 watch(
   () => [options.value.page, options.value.itemsPerPage, options.value.sortby, options.value.sortbydesc],
   () => fetchData()
 )
+// Filter milik tab lain dikosongkan bersamaan dengan pergantian tab (satu kali muat ulang)
+const gantiTab = (val) => {
+  options.value.selectedRole = null
+  options.value.rombel = null
+  tab.value = val
+}
 const updateSortBy = (val) => {
   options.value.sortby = val[0]?.key
   options.value.sortbydesc = val[0]?.order
@@ -79,12 +70,15 @@ const fetchData = async () => {
   try {
     const response = await useApi(createUrl('/setting/users', {
       query: {
+        jenis: tab.value,
         q: options.value.searchQuery,
         page: options.value.page,
         per_page: options.value.itemsPerPage,
         periode_aktif: $semester.nama,
+        semester_id: $semester.semester_id,
         sekolah_id: $user.sekolah_id,
-        role_id: options.value.selectedRole,
+        role_id: tab.value === 'ptk' ? options.value.selectedRole : null,
+        rombongan_belajar_id: tab.value === 'pd' ? options.value.rombel : null,
         sortby: options.value.sortby,
         sortbydesc: options.value.sortbydesc,
       },
@@ -94,73 +88,74 @@ const fetchData = async () => {
     users.value = getData.value.data.data
     totalUsers.value = getData.value.data.total
     roles.value = getData.value.roles
+    ringkasan.value = getData.value.ringkasan ?? ringkasan.value
+    daftarRombel.value = getData.value.rombel ?? daftarRombel.value
   } catch (error) {
     console.error(error);
   } finally {
     if (nomor === nomorPermintaan) loadingTable.value = false;
   }
 }
+// Filter hak akses tab PTK: hanya peran guru/TU (tanpa Siswa)
+const rolesPtk = computed(() => roles.value.filter(r => r.name !== 'siswa'))
 const selectedRoles = ref([])
 const allRoles = (roles) => {
   var names = roles.map((a) => a.display_name);
   return names.join(", ")
 }
+const namaJenis = computed(() => (tab.value === 'pd' ? 'Peserta Didik' : 'PTK'))
+const namaRombel = computed(() => daftarRombel.value.find(r => r.value === options.value.rombel)?.nama)
+const labelUnduh = computed(() => {
+  if (tab.value === 'ptk') return 'Unduh Excel PTK'
+  return namaRombel.value ? `Unduh Excel ${namaRombel.value}` : 'Unduh Excel Semua Rombel'
+})
+// Generate akun untuk jenis pada tab aktif (PTK: akun guru/TU baru + hak akses periode ini; PD: akun siswa aktif)
 const loading = ref(false)
 const generateUserDialog = ref(false)
-const dialogValue = ref()
-const generateTitle = ref()
-const generateUser = async (val) => {
-  dialogValue.value = val
-  if (val == 'new') {
-    generateTitle.value = 'Generate Pengguna'
-  } else {
-    generateTitle.value = 'Unduh Pengguna'
-  }
-  generateUserDialog.value = true
-}
-const confirmGenerate = async (val) => {
-  if (dialogValue.value == 'new') {
-    loading.value = true
-    await $api('/setting/generate-pengguna', {
-      method: 'POST',
-      body: {
-        aksi: val,
-        semester_id: $semester.semester_id,
-        sekolah_id: $user.sekolah_id,
-        periode_aktif: $semester.nama,
-      },
-      onResponse({ request, response, options }) {
-        let getData = response._data
-        loading.value = false
-        generateUserDialog.value = false
-        notif.value.color = getData.color
-        notif.value.title = getData.title
-        notif.value.text = getData.text
-        isAlertDialogVisible.value = true
-      }
-    })
-  } else {
-    // Lewat API (wajib login Admin) — rute /downloads/pengguna lama terbuka tanpa login padahal berisi password.
-    loading.value = true
-    try {
-      const res = await $api.raw('/setting/unduh-pengguna', {
-        query: { data: val, semester_id: $semester.semester_id },
-        responseType: 'blob',
-      })
-      const cocok = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get('content-disposition') ?? '')
-      const tautan = document.createElement('a')
-      tautan.href = URL.createObjectURL(res._data)
-      tautan.download = cocok ? decodeURIComponent(cocok[1]) : `Pengguna ${val === 'pd' ? 'Peserta Didik' : 'PTK'}.xlsx`
-      tautan.click()
-      setTimeout(() => URL.revokeObjectURL(tautan.href), 10000)
-      generateUserDialog.value = false
-    } catch (error) {
-      generateUserDialog.value = false
-      notif.value = { color: 'error', title: 'Gagal!', text: 'Daftar pengguna gagal diunduh. Coba lagi.' }
-      isAlertDialogVisible.value = true
-    } finally {
+const confirmGenerate = async () => {
+  loading.value = true
+  await $api('/setting/generate-pengguna', {
+    method: 'POST',
+    body: {
+      aksi: tab.value,
+      semester_id: $semester.semester_id,
+      sekolah_id: $user.sekolah_id,
+      periode_aktif: $semester.nama,
+    },
+    onResponse({ response }) {
+      let getData = response._data
       loading.value = false
+      generateUserDialog.value = false
+      notif.value = { color: getData?.color ?? 'error', title: getData?.title ?? 'Gagal!', text: getData?.text ?? 'Generate akun gagal.' }
+      isAlertDialogVisible.value = true
     }
+  }).catch(() => { loading.value = false })
+}
+// Lewat API (wajib login Admin) — rute /downloads/pengguna lama terbuka tanpa login padahal berisi password.
+// PD: satu rombel terpilih = berkas kecil rombel itu; tanpa rombel = satu berkas, satu sheet per rombel.
+const loadingUnduh = ref(false)
+const unduhExcel = async () => {
+  loadingUnduh.value = true
+  try {
+    const res = await $api.raw('/setting/unduh-pengguna', {
+      query: {
+        data: tab.value,
+        semester_id: $semester.semester_id,
+        rombongan_belajar_id: tab.value === 'pd' ? options.value.rombel : null,
+      },
+      responseType: 'blob',
+    })
+    const cocok = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get('content-disposition') ?? '')
+    const tautan = document.createElement('a')
+    tautan.href = URL.createObjectURL(res._data)
+    tautan.download = cocok ? decodeURIComponent(cocok[1]) : `Akun ${namaJenis.value}.xlsx`
+    tautan.click()
+    setTimeout(() => URL.revokeObjectURL(tautan.href), 10000)
+  } catch (error) {
+    notif.value = { color: 'error', title: 'Gagal!', text: 'Daftar akun gagal diunduh. Coba lagi.' }
+    isAlertDialogVisible.value = true
+  } finally {
+    loadingUnduh.value = false
   }
 }
 // Satu password default untuk semua akun PTK (guru/TU) — akun admin yang sedang login tidak ikut diubah.
@@ -395,16 +390,42 @@ const masukSebagai = async () => {
 
 <template>
   <section>
-    <!-- 👉 Widgets -->
     <VCard class="mb-6">
-      <VCardItem class="pb-4">
+      <VCardItem class="pb-2">
         <VCardTitle>Akses Pengguna</VCardTitle>
-        <template #append>
-          <VBtn prepend-icon="tabler-file-type-xls" @click="generateUser('unduh')" color="success">
-            Unduh Pengguna
-          </VBtn>
-        </template>
+        <VCardSubtitle>Tahun Pelajaran {{ $semester.nama }}</VCardSubtitle>
       </VCardItem>
+      <VTabs :model-value="tab" class="v-tabs-pill px-6" @update:model-value="gantiTab">
+        <VTab value="ptk" prepend-icon="tabler-user-star">
+          PTK
+          <VChip v-if="ringkasan.ptk !== null" size="small" label class="ms-2">{{ ringkasan.ptk }}</VChip>
+        </VTab>
+        <VTab value="pd" prepend-icon="tabler-school">
+          Peserta Didik
+          <VChip v-if="ringkasan.pd !== null" size="small" label class="ms-2">{{ ringkasan.pd }}</VChip>
+        </VTab>
+      </VTabs>
+      <VCardText class="d-flex flex-wrap align-center gap-3 pt-5">
+        <VBtn prepend-icon="tabler-file-type-xls" color="success" :loading="loadingUnduh" :disabled="loadingUnduh"
+          @click="unduhExcel">
+          {{ labelUnduh }}
+        </VBtn>
+        <VBtn prepend-icon="tabler-bolt" variant="tonal" @click="generateUserDialog = true">
+          Generate Akun {{ namaJenis }}
+        </VBtn>
+        <VBtn v-if="tab === 'ptk'" prepend-icon="tabler-key" variant="tonal" color="warning" @click="bukaPasswordPtk">
+          Password Default PTK
+        </VBtn>
+        <span v-if="tab === 'pd'" class="text-caption text-medium-emphasis">
+          {{ namaRombel ? `Berkas hanya berisi rombel ${namaRombel}.` : 'Satu berkas, satu sheet per rombel. Pilih rombel untuk berkas yang lebih kecil.' }}
+        </span>
+      </VCardText>
+      <VCardText v-if="tab === 'pd' && belumBerakun > 0" class="pt-0">
+        <VAlert type="warning" variant="tonal" density="compact">
+          <strong>{{ belumBerakun }}</strong> dari {{ ringkasan.pd_aktif }} siswa aktif belum punya akun — klik
+          <strong>Generate Akun Peserta Didik</strong>. Di Excel mereka ditandai "Belum punya akun".
+        </VAlert>
+      </VCardText>
       <VDivider />
       <VCardText class="d-flex flex-wrap gap-4">
         <div class="me-3 d-flex gap-3">
@@ -416,22 +437,17 @@ const masukSebagai = async () => {
           ]" style="inline-size: 6.25rem;" />
         </div>
         <VSpacer />
-
         <div class="app-user-search-filter d-flex align-center flex-wrap gap-4">
           <div style="inline-size: 15.625rem;">
-            <AppTextField v-model="options.searchQuery" placeholder="Cari Data" />
+            <AppTextField v-model="options.searchQuery"
+              :placeholder="tab === 'pd' ? 'Cari nama / NISN / username' : 'Cari nama / NUPTK / username'" />
           </div>
-          <AppSelect v-model="options.selectedRole" placeholder="Filter Hak Akses" :items="roles" clearable
-            clear-icon="tabler-x" style="inline-size: 15rem;" item-title="display_name" item-value="name" />
-          <VBtn prepend-icon="tabler-bolt" @click="generateUser('new')">
-            Atur Ulang
-          </VBtn>
-          <VBtn prepend-icon="tabler-key" color="warning" @click="bukaPasswordPtk">
-            Password Default PTK
-          </VBtn>
+          <AppSelect v-if="tab === 'ptk'" v-model="options.selectedRole" placeholder="Semua Hak Akses" :items="rolesPtk"
+            clearable clear-icon="tabler-x" style="inline-size: 15rem;" item-title="display_name" item-value="name" />
+          <AppAutocomplete v-else v-model="options.rombel" placeholder="Semua Rombel" :items="daftarRombel" clearable
+            clear-icon="tabler-x" style="inline-size: 15rem;" no-data-text="Rombel tidak ditemukan" />
         </div>
       </VCardText>
-
       <VDivider />
 
       <!-- SECTION datatable -->
@@ -453,6 +469,10 @@ const masukSebagai = async () => {
         </template>
         <template #item.roles="{ item }">
           {{ allRoles(item.roles) }}
+        </template>
+        <template #item.kelas="{ item }">
+          <VChip v-if="item.kelas" size="small" label color="primary" variant="tonal">{{ item.kelas }}</VChip>
+          <span v-else>-</span>
         </template>
         <template #item.password="{ item }">
           <template v-if="item.password_bawaan">
@@ -615,33 +635,28 @@ const masukSebagai = async () => {
         </VCardText>
       </VCard>
     </VDialog>
-    <VDialog max-width="500" v-model="generateUserDialog">
+    <VDialog max-width="500" v-model="generateUserDialog" :persistent="loading">
       <VCard class="text-center px-10 py-6">
         <VCardText>
           <VBtn icon variant="outlined" color="warning" class="my-4"
             style=" block-size: 88px;inline-size: 88px; pointer-events: none;">
-            <span class="text-5xl">!</span>
+            <VIcon icon="tabler-bolt" size="40" />
           </VBtn>
-
-          <h6 class="text-lg font-weight-medium">
-            {{ generateTitle }}
-          </h6>
-          <p class="mb-0">Silahkan Pilih Jenis Akun</p>
-          <p v-if="dialogValue !== 'new'" class="text-caption text-medium-emphasis mt-1 mb-0">
-            Excel berisi Nama, Username, Password bawaan (bila belum diganti) &amp; keterangannya.
+          <h6 class="text-lg font-weight-medium">Generate Akun {{ namaJenis }}?</h6>
+          <p v-if="tab === 'pd'" class="mb-0">
+            Membuat akun untuk siswa aktif yang belum punya akun dan memberi hak akses tahun pelajaran
+            {{ $semester.nama }}. Akun yang sudah ada tidak diubah.
+          </p>
+          <p v-else class="mb-0">
+            Membuat akun untuk PTK yang belum punya akun dan memberi hak akses tahun pelajaran
+            {{ $semester.nama }}. Password yang sudah diganti tidak diubah.
           </p>
         </VCardText>
-
         <VCardText class="d-flex align-center justify-center gap-2">
-          <VBtn variant="elevated" color="primary" @click="confirmGenerate('ptk')" :loading="loading"
-            :disabled="loading">
-            Akun PTK
+          <VBtn variant="elevated" color="primary" :loading="loading" :disabled="loading" @click="confirmGenerate">
+            Generate
           </VBtn>
-          <VBtn variant="elevated" color="error" @click="confirmGenerate('pd')" :loading="loading" :disabled="loading">
-            Akun PD
-          </VBtn>
-          <VBtn color="secondary" variant="tonal" @click="generateUserDialog = false" :loading="loading"
-            :disabled="loading">
+          <VBtn color="secondary" variant="tonal" :disabled="loading" @click="generateUserDialog = false">
             Batal
           </VBtn>
         </VCardText>
