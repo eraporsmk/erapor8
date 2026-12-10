@@ -36,6 +36,7 @@ const ukuranSiap = [
 const pakaiUkuran = u => {
   cover.value.lebar = u.lebar
   cover.value.tinggi = u.tinggi
+  kunciRasio.value = u.lebar * 4 === u.tinggi * 3 // 2x3 & 4x6 bukan 3:4 — kunci dilepas agar slider tidak mengubahnya
 }
 const ukuranAktif = computed(() => ukuranSiap.find(u => u.lebar === cover.value.lebar && u.tinggi === cover.value.tinggi)?.label)
 const kembalikan = () => {
