@@ -17,7 +17,7 @@ const setengah = v => Math.round(v * 2) / 2
 const jepit = (v, [min, max]) => Math.min(Math.max(v, min), max)
 
 // Batas geser kiri bergantung lebar kotak (sama dengan FotoSiswa::batasCover)
-const batasX = computed(() => [Math.max(props.batas.x[0], -Math.floor(ISI - TTD - PLH - CELAH - cover.value.lebar - 1)), props.batas.x[1]])
+const batasX = computed(() => [Math.max(props.batas.x[0], -Math.floor(ISI - TTD - PLH - CELAH - cover.value.lebar - 2)), props.batas.x[1]])
 watch(batasX, b => { cover.value.x = jepit(cover.value.x, b) })
 
 const ubahLebar = v => {

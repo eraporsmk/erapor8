@@ -42,7 +42,7 @@ class FotoSiswa
     public static function batasCover(float $lebar): array
     {
         $batas = self::COVER_BATAS;
-        $ruangKiri = self::COVER_ISI - self::COVER_TTD - self::COVER_PLH - self::COVER_CELAH - $lebar - 1;
+        $ruangKiri = self::COVER_ISI - self::COVER_TTD - self::COVER_PLH - self::COVER_CELAH - $lebar - 2;
         $batas['x'][0] = max($batas['x'][0], -floor($ruangKiri));
         return $batas;
     }
@@ -83,7 +83,9 @@ class FotoSiswa
         $ruang = self::COVER_ISI - self::COVER_TTD - self::COVER_PLH; // kolom kosong + kolom foto
         $celah = self::COVER_CELAH - $c['x'];
         $plh = self::COVER_PLH + min(0, $celah);
-        $kolomFoto = $c['lebar'] + max(0, $celah);
+        // +1 mm kelonggaran: garis kotak membuat isi sedikit melebihi lebar kotak; tanpa ini mPDF melebarkan kolom foto
+        // dengan mengambil dari kolom TTD (TTD kepala sekolah ikut bergeser). Kotak rata kanan, jadi tidak tampak.
+        $kolomFoto = $c['lebar'] + max(0, $celah) + 1;
         $kiri = $ruang + self::COVER_PLH - $plh - $kolomFoto;
         $naik = max(0, -$c['y']);
         $persen = fn ($mm) => round($mm / self::COVER_ISI * 100, 3);
