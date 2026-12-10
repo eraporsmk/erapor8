@@ -522,30 +522,33 @@ class SettingController extends Controller
                 return [$u->name, $u->nuptk, $peran, $u->email, $password, $ket];
             })->values()->all();
             $kolomPassword = 4;
+            $bawaan = collect($baris)->filter(fn ($r) => $r[4] !== '')->count();
+            $ringkasan = count($baris) . ' PTK · ' . $bawaan . ' masih memakai password bawaan';
         } else {
             $kelas = AnggotaRombel::join('rombongan_belajar as r', 'r.rombongan_belajar_id', '=', 'anggota_rombel.rombongan_belajar_id')
                 ->join('peserta_didik as p', 'p.peserta_didik_id', '=', 'anggota_rombel.peserta_didik_id')
                 ->where('anggota_rombel.semester_id', $semester->semester_id)->where('r.jenis_rombel', 1)
                 ->where('r.sekolah_id', $admin->sekolah_id)->whereNull('r.deleted_at')
-                ->get(['anggota_rombel.peserta_didik_id', 'r.nama as kelas', 'r.tingkat', 'p.no_induk', 'p.nisn'])
+                ->get(['anggota_rombel.peserta_didik_id', 'r.nama as kelas', 'r.tingkat', 'p.nama', 'p.no_induk', 'p.nisn'])
                 ->keyBy('peserta_didik_id');
-            // PD = siswa aktif (anggota rombel reguler semester ini). Bukan dari peran 'siswa': peran siswa
-            // tercatat di periode saat akun dibuat, sehingga whereHasRole periode berjalan bisa kosong.
-            $users = User::where('sekolah_id', $admin->sekolah_id)->whereIn('peserta_didik_id', $kelas->keys()->all())->get($kolomUser);
+            // PD = SEMUA siswa aktif (anggota rombel reguler semester ini), termasuk yang belum punya akun —
+            // bukan dari peran 'siswa' (peran tercatat di periode saat akun dibuat, whereHasRole periode berjalan bisa kosong).
+            $akun = User::where('sekolah_id', $admin->sekolah_id)->whereIn('peserta_didik_id', $kelas->keys()->all())
+                ->get($kolomUser)->keyBy('peserta_didik_id');
             $kolom = [
                 ['label' => 'Kelas', 'lebar' => 12], ['label' => 'Nama', 'lebar' => 36], ['label' => 'NISN', 'lebar' => 14],
                 ['label' => 'NIS', 'lebar' => 12], ['label' => 'Username / Email', 'lebar' => 32], ['label' => 'Password', 'lebar' => 14],
-                ['label' => 'Keterangan', 'lebar' => 26],
+                ['label' => 'Keterangan', 'lebar' => 30],
             ];
-            $baris = $users->sortBy(fn ($u) => [
-                (int) ($kelas[$u->peserta_didik_id]->tingkat ?? 99),
-                $kelas[$u->peserta_didik_id]->kelas ?? '',
-                mb_strtolower($u->name),
-            ])->map(function ($u) use ($kelas, $status) {
-                [$password, $ket] = $status($u);
-                $k = $kelas[$u->peserta_didik_id] ?? null;
-                return [$k->kelas ?? '-', $u->name, $k->nisn ?? $u->nisn, $k->no_induk ?? '', $u->email, $password, $ket];
-            })->values()->all();
+            $baris = $kelas->sortBy(fn ($k) => [(int) $k->tingkat, $k->kelas, mb_strtolower($k->nama)])
+                ->map(function ($k) use ($akun, $status) {
+                    $u = $akun[$k->peserta_didik_id] ?? null;
+                    [$password, $ket] = $u ? $status($u) : ['', 'Belum punya akun (Generate Pengguna)'];
+                    return [$k->kelas, $k->nama, $k->nisn ?: $u?->nisn, $k->no_induk, $u?->email, $password, $ket];
+                })->values()->all();
+            $berakun = $akun->count();
+            $ringkasan = count($baris) . ' siswa aktif · ' . $berakun . ' punya akun'
+                . (count($baris) > $berakun ? ' · ' . (count($baris) - $berakun) . ' belum punya akun' : '');
             $kolomPassword = 5;
         }
         $jenis = $ptk ? 'PTK' : 'Peserta Didik';
@@ -556,7 +559,7 @@ class SettingController extends Controller
         return Excel::download(new PenggunaExport(
             'DAFTAR PENGGUNA ' . strtoupper($jenis),
             ($sekolah->nama ?? '') . ' · Tahun Pelajaran ' . $semester->nama,
-            $kolom, $baris, $catatan, $kolomPassword
+            $kolom, $baris, $catatan, $kolomPassword, $ringkasan
         ), $nama);
     }
     /** Lihat App\Services\PasswordBawaan (dipakai juga /referensi/peserta-didik). */

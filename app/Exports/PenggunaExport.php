@@ -35,6 +35,7 @@ class PenggunaExport extends DefaultValueBinder implements FromArray, WithEvents
         private readonly array $baris,
         private readonly string $catatan,
         private readonly ?int $kolomPassword = null,
+        private readonly ?string $ringkasan = null,
     ) {}
 
     public function array(): array
@@ -42,7 +43,7 @@ class PenggunaExport extends DefaultValueBinder implements FromArray, WithEvents
         $isi = [
             [$this->judul],
             [$this->subjudul],
-            ['Diunduh ' . now()->locale('id')->translatedFormat('j F Y, H:i') . ' · ' . count($this->baris) . ' pengguna'],
+            ['Diunduh ' . now()->locale('id')->translatedFormat('j F Y, H:i') . ' · ' . ($this->ringkasan ?? count($this->baris) . ' pengguna')],
             [''],
             array_merge(['No'], array_column($this->kolom, 'label')),
         ];
