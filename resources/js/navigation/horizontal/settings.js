@@ -11,6 +11,13 @@ export default [
         subject: 'Administrator',
       },
       {
+        title: 'Tanda Tangan Wali Kelas',
+        to: 'pengaturan-tanda-tangan-wali-kelas',
+        icon: 'signature',
+        action: 'read',
+        subject: 'Administrator',
+      },
+      {
         title: 'Akses Pengguna',
         to: 'pengaturan-pengguna',
         icon: 'user-lock',

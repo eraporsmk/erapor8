@@ -218,7 +218,7 @@
                     {{ str_replace('Kab. ', '', $pd->sekolah->kabupaten) }},
                     {{ $pd->diterima }}<br />{{ $jabatan }}
                 </div>
-                @if (get_setting('ttd_kepsek', $pd->sekolah_id, $pd->kelas->semester_id))
+                @if (get_setting('ttd_kepsek_cover', $pd->sekolah_id) !== '0' && get_setting('ttd_kepsek', $pd->sekolah_id, $pd->kelas->semester_id))
                     <div>
                         <img src="{{ public_path('.' . get_setting('ttd_kepsek', $pd->sekolah_id, $pd->kelas->semester_id)) }}"
                             height="{{ get_setting('ttd_tinggi', $pd->sekolah_id, $pd->kelas->semester_id) . 'px' }}"

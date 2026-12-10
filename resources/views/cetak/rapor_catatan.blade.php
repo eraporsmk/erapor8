@@ -228,11 +228,7 @@
                         <td style="text-align: left;">
                             <p>{{ str_replace('Kab. ', '', $get_siswa->peserta_didik->sekolah->kabupaten) }},
                                 {{ $tanggal_rapor }}<br>Wali Kelas</p><br>
-                            <br>
-                            <br>
-                            <br>
-                            <br>
-                            <br>
+                            @include('cetak.ttd_wali_kelas')
                             <p>
                                 <strong><u>{{ $get_siswa->rombongan_belajar->wali_kelas->nama_lengkap }}</u></strong><br />
                                 NIP. {{ $get_siswa->rombongan_belajar->wali_kelas->nip }}

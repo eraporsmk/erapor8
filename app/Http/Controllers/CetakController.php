@@ -17,6 +17,7 @@ use App\Models\RencanaBudayaKerja;
 use App\Models\OpsiBudayaKerja;
 use App\Models\PesertaDidik;
 use App\Models\Pembelajaran;
+use App\Services\TandaTanganGuru;
 use Carbon\Carbon;
 use PDF;
 
@@ -277,6 +278,7 @@ class CetakController extends Controller
 			'budaya_kerja' => $budaya_kerja,
 			'get_siswa'	=> $get_siswa,
 			'pd' => $get_siswa->peserta_didik,
+			'ttd_walas' => app(TandaTanganGuru::class)->cetak($get_siswa->rombongan_belajar->guru_id, $get_siswa->rombongan_belajar->sekolah_id),
 			'tanggal_rapor'	=> $tanggal_rapor,
 			'cari_tingkat_akhir'	=> $cari_tingkat_akhir,
 			'rombel_4_tahun' => $rombel_4_tahun,
@@ -560,6 +562,7 @@ class CetakController extends Controller
 			'set_pembelajaran' => $pembelajaran,
 			'tanggal_rapor' => $tanggal_rapor,
 			'opsi' => $opsi,
+			'ttd_walas' => app(TandaTanganGuru::class)->cetak($pd->kelas->guru_id, $pd->kelas->sekolah_id),
 		);
 		$pdf = PDF::loadView('cetak.blank', $params, [], [
 			'format' => 'A4',

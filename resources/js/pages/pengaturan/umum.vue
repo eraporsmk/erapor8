@@ -27,6 +27,8 @@ const form = ref({
   ttd_lebar: undefined,
   ttd_top: undefined,
   ttd_left: undefined,
+  ttd_kepsek_cover: true,
+  ttd_walas_rapor: true,
   pindah_ttd_kepsek: false,
   pindah_nama_kepsek: false,
 })
@@ -77,6 +79,8 @@ const fetchData = async () => {
     form.value.ttd_lebar = getData.ttd_lebar
     form.value.ttd_top = getData.ttd_top
     form.value.ttd_left = getData.ttd_left
+    form.value.ttd_kepsek_cover = getData.ttd_kepsek_cover !== false
+    form.value.ttd_walas_rapor = getData.ttd_walas_rapor !== false
     form.value.pindah_ttd_kepsek = !!getData.pindah_ttd_kepsek
     form.value.pindah_nama_kepsek = !!getData.pindah_nama_kepsek
     if (getData.logo_sekolah) {
@@ -131,6 +135,8 @@ const submitForm = async () => {
   dataForm.append('ttd_tinggi', (form.value.ttd_tinggi) ? form.value.ttd_tinggi : '');
   dataForm.append('ttd_top', (form.value.ttd_top) ? form.value.ttd_top : '');
   dataForm.append('ttd_left', (form.value.ttd_left) ? form.value.ttd_left : '');
+  dataForm.append('ttd_kepsek_cover', form.value.ttd_kepsek_cover ? '1' : '0');
+  dataForm.append('ttd_walas_rapor', form.value.ttd_walas_rapor ? '1' : '0');
   dataForm.append('pindah_ttd_kepsek', form.value.pindah_ttd_kepsek ? '1' : '0');
   dataForm.append('pindah_nama_kepsek', form.value.pindah_nama_kepsek ? '1' : '0');
   dataForm.append('semester_id', form.value.semester_id);
@@ -169,6 +175,7 @@ const confirmAlert = () => {
   form.value.bg_login = null
   form.value.logo_dinas = null
   form.value.kop_gambar = null
+  form.value.ttd_kepsek = null
 }
 const dateConfig = ref({
   locale: Indonesian,
@@ -239,42 +246,86 @@ const resetSetting = async (data, perSekolah = false) => {
                   <AppTextField v-model="form.token_dapodik" label="Token Web Services Dapodik"
                     placeholder="Token Web Services Dapodik" />
                 </VCol>
-                <VCol cols="12" md="6">
-                  <label class="v-label text-body-2 text-high-emphasis" for="ttd_kepsek">Scan TTD Kepala Sekolah</label>
-                  <VFileInput id="ttd_kepsek" v-model="form.ttd_kepsek" :error-messages="errors.ttd_kepsek"
-                    accept="image/*" label="Unggah Scan TTD Kepala Sekolah" v-if="tddKepsek">
-                    <template v-slot:append>
-                      <VIcon icon="tabler-trash" color="error" size="26" @click="resetSetting('ttd_kepsek')" />
-                    </template>
-                  </VFileInput>
-                  <VFileInput id="ttd_kepsek" v-model="form.ttd_kepsek" :error-messages="errors.ttd_kepsek"
-                    accept="image/*" label="Unggah Scan TTD Kepala Sekolah" v-else />
-                </VCol>
-                <VCol cols="12" md="6">
-                  <AppTextField v-model="form.ttd_tinggi" label="Ukuran Tinggi Scan TTD Kepala Sekolah"
-                    placeholder="Ukuran Tinggi Scan TTD Kepala Sekolah" :error-messages="errors.ttd_tinggi" />
-                </VCol>
-                <VCol cols="12" md="6">
-                  <AppTextField v-model="form.ttd_lebar" label="Ukuran Lebar Scan TTD Kepala Sekolah"
-                    placeholder="Ukuran Lebar Scan TTD Kepala Sekolah" :error-messages="errors.ttd_lebar" />
-                </VCol>
-                <VCol cols="12" md="6">
-                  <AppTextField v-model="form.ttd_top" label="Minus Margin Atas Scan TTD Kepala Sekolah"
-                    placeholder="Minus Margin Atas Scan TTD Kepala Sekolah" :error-messages="errors.ttd_top" />
-                </VCol>
-                <VCol cols="12" md="6">
-                  <AppTextField v-model="form.ttd_left" label="Minus Margin Kiri Scan TTD Kepala Sekolah"
-                    placeholder="Minus Margin Kiri Scan TTD Kepala Sekolah" :error-messages="errors.ttd_left" />
+                <VCol cols="12">
+                  <VDivider class="mb-4" />
+                  <h5 class="text-h5 d-flex align-center gap-2 mb-1">
+                    <VIcon icon="tabler-signature" />Tanda Tangan
+                  </h5>
+                  <p class="text-body-2 mb-0">Semua pengaturan tanda tangan di rapor yang dicetak.</p>
                 </VCol>
                 <VCol cols="12">
-                  <h6 class="text-h6 mb-1">Lembar Keterangan Pindah Sekolah</h6>
-                  <p class="text-body-2 mb-2">
-                    Kolom tanda tangan Kepala Sekolah di rapor pelengkap. Bila mati, kolom tetap berupa garis kosong
-                    untuk diisi tangan.
-                  </p>
-                  <VSwitch v-model="form.pindah_ttd_kepsek" label="Tampilkan Scan TTD Kepala Sekolah" hide-details
-                    class="mb-2" />
-                  <VSwitch v-model="form.pindah_nama_kepsek" label="Tampilkan Nama & NIP Kepala Sekolah" hide-details />
+                  <VCard variant="outlined">
+                    <VCardText>
+                      <h6 class="text-h6 mb-3">Kepala Sekolah</h6>
+                      <VRow>
+                        <VCol cols="12" md="6">
+                          <div v-if="tddKepsek" class="ttd-kepsek-pratinjau mb-2">
+                            <img :src="tddKepsek" alt="Scan TTD Kepala Sekolah">
+                          </div>
+                          <VFileInput id="ttd_kepsek" v-model="form.ttd_kepsek" :error-messages="errors.ttd_kepsek"
+                            accept="image/*" :label="tddKepsek ? 'Ganti Scan TTD Kepala Sekolah' : 'Unggah Scan TTD Kepala Sekolah'">
+                            <template v-if="tddKepsek" #append>
+                              <VIcon icon="tabler-trash" color="error" size="26" @click="resetSetting('ttd_kepsek')" />
+                            </template>
+                          </VFileInput>
+                        </VCol>
+                        <VCol cols="12" md="6">
+                          <VSwitch v-model="form.ttd_kepsek_cover" label="Tampilkan TTD Kepala Sekolah di Cover"
+                            hide-details class="mb-1" />
+                          <p class="text-caption text-medium-emphasis mb-0">
+                            Halaman identitas peserta didik. Bila mati, TTD tidak dicetak walau scan sudah diunggah.
+                          </p>
+                        </VCol>
+                        <VCol cols="6" md="3">
+                          <AppTextField v-model="form.ttd_tinggi" label="Tinggi TTD" placeholder="Tinggi"
+                            :error-messages="errors.ttd_tinggi" />
+                        </VCol>
+                        <VCol cols="6" md="3">
+                          <AppTextField v-model="form.ttd_lebar" label="Lebar TTD" placeholder="Lebar"
+                            :error-messages="errors.ttd_lebar" />
+                        </VCol>
+                        <VCol cols="6" md="3">
+                          <AppTextField v-model="form.ttd_top" label="Minus Margin Atas" placeholder="Margin atas"
+                            :error-messages="errors.ttd_top" />
+                        </VCol>
+                        <VCol cols="6" md="3">
+                          <AppTextField v-model="form.ttd_left" label="Minus Margin Kiri" placeholder="Margin kiri"
+                            :error-messages="errors.ttd_left" />
+                        </VCol>
+                      </VRow>
+                    </VCardText>
+                  </VCard>
+                </VCol>
+                <VCol cols="12" md="6">
+                  <VCard variant="outlined" class="h-100">
+                    <VCardText>
+                      <h6 class="text-h6 mb-1">Wali Kelas</h6>
+                      <p class="text-body-2 mb-2">
+                        Tanda tangan diunggah & diatur ukuran/posisinya oleh tiap wali kelas (menu Wali Kelas → Tanda
+                        Tangan).
+                      </p>
+                      <VSwitch v-model="form.ttd_walas_rapor" label="Tampilkan TTD Wali Kelas di Rapor" hide-details
+                        class="mb-2" />
+                      <VBtn size="small" variant="tonal" prepend-icon="tabler-list-details"
+                        :to="{ name: 'pengaturan-tanda-tangan-wali-kelas' }">
+                        Lihat Semua TTD Wali Kelas
+                      </VBtn>
+                    </VCardText>
+                  </VCard>
+                </VCol>
+                <VCol cols="12" md="6">
+                  <VCard variant="outlined" class="h-100">
+                    <VCardText>
+                      <h6 class="text-h6 mb-1">Lembar Keterangan Pindah Sekolah</h6>
+                      <p class="text-body-2 mb-2">
+                        Kolom Kepala Sekolah di rapor pelengkap. Bila mati, kolom tetap berupa garis kosong untuk diisi
+                        tangan.
+                      </p>
+                      <VSwitch v-model="form.pindah_ttd_kepsek" label="Tampilkan Scan TTD Kepala Sekolah" hide-details
+                        class="mb-2" />
+                      <VSwitch v-model="form.pindah_nama_kepsek" label="Tampilkan Nama & NIP Kepala Sekolah" hide-details />
+                    </VCardText>
+                  </VCard>
                 </VCol>
                 <VCol cols="12" class="d-flex gap-4">
                   <VBtn type="submit">
@@ -286,7 +337,7 @@ const resetSetting = async (data, perSekolah = false) => {
             <VCol cols="5">
               <VRow>
                 <VCol cols="12">
-                  <VImg alt="Logo Sekolah" :src="logo_sekolah" cover class="w-80 mx-auto mb-10" />
+                  <VImg alt="Logo Sekolah" :src="logo_sekolah" max-width="150" max-height="150" class="mx-auto mb-6" />
                   <VFileInput v-model="form.photo" :error-messages="errors.photo" accept="image/*"
                     label="Unggah Logo Sekolah" />
                 </VCol>
@@ -335,3 +386,22 @@ const resetSetting = async (data, perSekolah = false) => {
       :confirm-title="notif.title" :confirm-msg="notif.text" @confirm="confirmAlert"></AlertDialog>
   </section>
 </template>
+
+<style scoped>
+.ttd-kepsek-pratinjau {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 70px;
+  padding: 4px;
+  border: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
+  background: #fff;
+}
+
+.ttd-kepsek-pratinjau img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+</style>

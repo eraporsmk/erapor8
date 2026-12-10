@@ -66,6 +66,13 @@ export default [
         action: 'read',
         subject: 'Wali',
       },
+      {
+        title: 'Tanda Tangan',
+        to: 'walas-tanda-tangan',
+        icon: { icon: 'tabler-hand-finger-right' },
+        action: 'read',
+        subject: 'Wali',
+      },
     ],
   },
   {
