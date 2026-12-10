@@ -31,6 +31,8 @@ const form = ref({
   ttd_walas_rapor: true,
   pindah_ttd_kepsek: false,
   pindah_nama_kepsek: false,
+  foto_rapor: false,
+  foto_cover: { lebar: 30, tinggi: 40, x: 0, y: 0 },
 })
 onMounted(async () => {
   await fetchData();
@@ -50,6 +52,10 @@ const tddKepsek = ref()
 // Kop Transkrip Nilai: logo dinas (kiri kop otomatis) & gambar kop jadi (dipakai utuh bila ada)
 const logoDinas = ref()
 const kopGambar = ref()
+// Pas foto di cover: batas & bawaan dari server, siswa contoh untuk pratinjau PDF
+const fotoCoverBatas = ref()
+const fotoCoverBawaan = ref()
+const contohCover = ref(null)
 const fetchData = async () => {
   try {
     const response = await useApi(createUrl('/setting', {
@@ -83,6 +89,11 @@ const fetchData = async () => {
     form.value.ttd_walas_rapor = getData.ttd_walas_rapor !== false
     form.value.pindah_ttd_kepsek = !!getData.pindah_ttd_kepsek
     form.value.pindah_nama_kepsek = !!getData.pindah_nama_kepsek
+    form.value.foto_rapor = !!getData.foto_rapor
+    if (getData.foto_cover) form.value.foto_cover = { ...getData.foto_cover }
+    fotoCoverBatas.value = getData.foto_cover_batas
+    fotoCoverBawaan.value = getData.foto_cover_bawaan
+    contohCover.value = getData.contoh_cover
     if (getData.logo_sekolah) {
       logo_sekolah.value = getData.logo_sekolah
     }
@@ -139,6 +150,8 @@ const submitForm = async () => {
   dataForm.append('ttd_walas_rapor', form.value.ttd_walas_rapor ? '1' : '0');
   dataForm.append('pindah_ttd_kepsek', form.value.pindah_ttd_kepsek ? '1' : '0');
   dataForm.append('pindah_nama_kepsek', form.value.pindah_nama_kepsek ? '1' : '0');
+  dataForm.append('foto_rapor', form.value.foto_rapor ? '1' : '0');
+  dataForm.append('foto_cover', JSON.stringify(form.value.foto_cover));
   dataForm.append('semester_id', form.value.semester_id);
   dataForm.append('sekolah_id', $user.sekolah_id);
   dataForm.append('semester_aktif', $semester.semester_id);
@@ -326,6 +339,18 @@ const resetSetting = async (data, perSekolah = false) => {
                       <VSwitch v-model="form.pindah_nama_kepsek" label="Tampilkan Nama & NIP Kepala Sekolah" hide-details />
                     </VCardText>
                   </VCard>
+                </VCol>
+                <VCol cols="12">
+                  <VDivider class="mb-4" />
+                  <h5 class="text-h5 d-flex align-center gap-2 mb-1">
+                    <VIcon icon="tabler-id-badge-2" />Pas Foto di Cover
+                  </h5>
+                  <p class="text-body-2 mb-0">Ukuran &amp; letak kotak pas foto di halaman Identitas Peserta Didik.</p>
+                </VCol>
+                <VCol cols="12">
+                  <FotoCoverAtur v-model="form.foto_cover" v-model:tampil="form.foto_rapor"
+                    :batas="fotoCoverBatas" :bawaan="fotoCoverBawaan" :contoh="contohCover"
+                    @notif="n => { notif = n; isAlertDialogVisible = true }" />
                 </VCol>
                 <VCol cols="12" class="d-flex gap-4">
                   <VBtn type="submit">

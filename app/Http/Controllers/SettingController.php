@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use App\Services\PasswordBawaan;
+use App\Services\FotoSiswa;
 use App\Exports\PenggunaExport;
 use App\Exports\PenggunaWorkbook;
 use App\Models\AnggotaRombel;
@@ -90,6 +91,12 @@ class SettingController extends Controller
                 // Lembar Keterangan Pindah Sekolah (rapor pelengkap): bawaan MATI
                 'pindah_ttd_kepsek' => get_setting('pindah_ttd_kepsek', request()->sekolah_id) === '1',
                 'pindah_nama_kepsek' => get_setting('pindah_nama_kepsek', request()->sekolah_id) === '1',
+                // Pas foto di cover (identitas peserta didik): tampil/tidak + ukuran & geser (mm)
+                'foto_rapor' => FotoSiswa::tampilDiRapor(request()->sekolah_id),
+                'foto_cover' => FotoSiswa::aturCover(request()->sekolah_id),
+                'foto_cover_bawaan' => FotoSiswa::COVER_BAWAAN,
+                'foto_cover_batas' => FotoSiswa::COVER_BATAS,
+                'contoh_cover' => $this->contohCover(request()->sekolah_id, request()->semester_id),
                 'data_guru' => Ptk::where(function($query) use ($jenis_ptk){
                     $query->where('sekolah_id', request()->sekolah_id);
                     $query->whereIn('jenis_ptk_id', $jenis_ptk);
@@ -403,6 +410,7 @@ class SettingController extends Controller
         //$sekolah->guru_id = $request->kepala_sekolah;
         // Togel tanda tangan (per sekolah, tanpa semester): '1' = tampil, '0' = tidak.
         // ttd_kepsek_cover & ttd_walas_rapor bawaan menyala; pindah_* (Keterangan Pindah Sekolah) bawaan mati.
+        $this->simpanFotoCover($request);
         foreach(['ttd_kepsek_cover', 'ttd_walas_rapor', 'pindah_ttd_kepsek', 'pindah_nama_kepsek'] as $kunci){
             if($request->has($kunci)){
                 Setting::updateOrCreate(
@@ -511,6 +519,44 @@ class SettingController extends Controller
                 ->map(fn ($r) => ['value' => $r->rombongan_belajar_id, 'nama' => $r->nama, 'title' => $r->nama . ' (' . $r->anggota_rombel_count . ' siswa)']);
         }
         return response()->json($hasil);
+    }
+    /**
+     * POST api/setting/foto-cover — simpan ukuran/geser pas foto cover (+ tampil/tidak) saja, dipakai tombol
+     * "Simpan & Pratinjau PDF" di Pengaturan Umum (tombol Simpan utama juga menyimpannya lewat update()).
+     */
+    public function foto_cover(Request $request){
+        $semester = Semester::find($request->semester_id);
+        if(!$semester || !$request->user()->hasRole('admin', $semester->nama)){
+            return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Hanya Administrator yang boleh mengubah pengaturan ini.'], 403);
+        }
+        return response()->json([
+            'color' => 'success', 'title' => 'Berhasil!', 'text' => 'Ukuran & posisi pas foto disimpan.',
+            'foto_cover' => $this->simpanFotoCover($request),
+        ]);
+    }
+    /** Simpan setting foto_cover (JSON mm, dirapikan ke batas) & foto_rapor bila dikirim. Mengembalikan nilai tersimpan. */
+    private function simpanFotoCover(Request $request): ?array
+    {
+        if($request->has('foto_rapor')){
+            Setting::updateOrCreate(['key' => 'foto_rapor', 'sekolah_id' => $request->sekolah_id], ['value' => $request->boolean('foto_rapor') ? '1' : '0']);
+        }
+        if(!$request->filled('foto_cover')){
+            return null;
+        }
+        $isi = $request->foto_cover;
+        $isi = is_array($isi) ? $isi : json_decode((string) $isi, true);
+        $cover = FotoSiswa::rapikanCover(is_array($isi) ? $isi : []);
+        Setting::updateOrCreate(['key' => 'foto_cover', 'sekolah_id' => $request->sekolah_id], ['value' => json_encode($cover)]);
+        return $cover;
+    }
+    /** Siswa contoh untuk pratinjau cover: utamakan yang sudah berfoto. */
+    private function contohCover(?string $sekolahId, ?string $semesterId): ?array
+    {
+        $contoh = $this->anggotaAktif($sekolahId, $semesterId)
+            ->join('peserta_didik as p', 'p.peserta_didik_id', '=', 'anggota_rombel.peserta_didik_id')
+            ->orderByRaw("CASE WHEN p.photo IS NULL OR p.photo = '' THEN 1 ELSE 0 END")->orderBy('r.tingkat', 'desc')->orderBy('p.nama')
+            ->first(['p.peserta_didik_id', 'p.nama', 'r.nama as kelas']);
+        return $contoh ? ['peserta_didik_id' => $contoh->peserta_didik_id, 'nama' => $contoh->nama, 'kelas' => $contoh->kelas] : null;
     }
     /** Anggota rombel reguler (jenis 1) semester ini di sekolah ini; alias tabel rombel = r. */
     private function anggotaAktif(?string $sekolahId, ?string $semesterId, ?string $rombelId = null)
