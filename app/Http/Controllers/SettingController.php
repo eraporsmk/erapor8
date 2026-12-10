@@ -494,9 +494,7 @@ class SettingController extends Controller
         @set_time_limit(300);
         $ptk = request()->data !== 'pd';
         $sekolah = Sekolah::find($admin->sekolah_id);
-        $users = User::where('sekolah_id', $admin->sekolah_id)
-            ->whereHasRole($ptk ? ['guru', 'tu'] : ['siswa'], $semester->nama)
-            ->get(['user_id', 'name', 'email', 'nuptk', 'nisn', 'password', 'default_password', 'guru_id', 'peserta_didik_id']);
+        $kolomUser = ['user_id', 'name', 'email', 'nuptk', 'nisn', 'password', 'default_password', 'guru_id', 'peserta_didik_id'];
         $status = function ($user) {
             if (!$user->default_password) {
                 return ['', 'Belum ada password bawaan'];
@@ -506,6 +504,7 @@ class SettingController extends Controller
                 : ['', 'Sudah diganti pengguna'];
         };
         if ($ptk) {
+            $users = User::where('sekolah_id', $admin->sekolah_id)->whereHasRole(['guru', 'tu'], $semester->nama)->get($kolomUser);
             $tu = User::where('sekolah_id', $admin->sekolah_id)->whereHasRole('tu', $semester->nama)->pluck('user_id')->flip();
             $wali = RombonganBelajar::where('sekolah_id', $admin->sekolah_id)->where('semester_id', $semester->semester_id)
                 ->where('jenis_rombel', 1)->whereNotNull('guru_id')->orderBy('nama')->get(['guru_id', 'nama'])
@@ -530,13 +529,15 @@ class SettingController extends Controller
                 ->where('r.sekolah_id', $admin->sekolah_id)->whereNull('r.deleted_at')
                 ->get(['anggota_rombel.peserta_didik_id', 'r.nama as kelas', 'r.tingkat', 'p.no_induk', 'p.nisn'])
                 ->keyBy('peserta_didik_id');
+            // PD = siswa aktif (anggota rombel reguler semester ini). Bukan dari peran 'siswa': peran siswa
+            // tercatat di periode saat akun dibuat, sehingga whereHasRole periode berjalan bisa kosong.
+            $users = User::where('sekolah_id', $admin->sekolah_id)->whereIn('peserta_didik_id', $kelas->keys()->all())->get($kolomUser);
             $kolom = [
                 ['label' => 'Kelas', 'lebar' => 12], ['label' => 'Nama', 'lebar' => 36], ['label' => 'NISN', 'lebar' => 14],
                 ['label' => 'NIS', 'lebar' => 12], ['label' => 'Username / Email', 'lebar' => 32], ['label' => 'Password', 'lebar' => 14],
                 ['label' => 'Keterangan', 'lebar' => 26],
             ];
             $baris = $users->sortBy(fn ($u) => [
-                isset($kelas[$u->peserta_didik_id]) ? 0 : 1,
                 (int) ($kelas[$u->peserta_didik_id]->tingkat ?? 99),
                 $kelas[$u->peserta_didik_id]->kelas ?? '',
                 mb_strtolower($u->name),

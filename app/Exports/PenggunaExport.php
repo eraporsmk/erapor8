@@ -43,13 +43,13 @@ class PenggunaExport extends DefaultValueBinder implements FromArray, WithEvents
             [$this->judul],
             [$this->subjudul],
             ['Diunduh ' . now()->locale('id')->translatedFormat('j F Y, H:i') . ' · ' . count($this->baris) . ' pengguna'],
-            [],
+            [''],
             array_merge(['No'], array_column($this->kolom, 'label')),
         ];
         foreach ($this->baris as $i => $nilai) {
             $isi[] = array_merge([$i + 1], $nilai);
         }
-        $isi[] = [];
+        $isi[] = [''];
         $isi[] = [$this->catatan];
         return $isi;
     }
