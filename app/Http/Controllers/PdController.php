@@ -104,7 +104,7 @@ class PdController extends Controller
     /**
      * Peserta Didik Keluar (/referensi/peserta-didik/keluar): SEMUA siswa yang tercatat keluar (tabel pd_keluar, dari
      * sinkron Dapodik) di sekolah ini sampai semester aktif — dulu hanya yang keluar DI semester aktif, sehingga halaman
-     * kosong (SMK1: 39 siswa, semuanya keluar 2023/2024 Ganjil). Filter tingkat/jurusan/rombel dulu memakai rombel
+     * kosong bila siswa keluar di semester sebelumnya. Filter tingkat/jurusan/rombel dulu memakai rombel
      * semester aktif, padahal siswa keluar tidak lagi tercatat di sana → kini memakai KELAS TERAKHIR siswa: rombel
      * reguler terakhir di sekolah ini (anggota_rombel ikut dihapus-lunak saat keluar, jadi dibaca tanpa scope).
      */
