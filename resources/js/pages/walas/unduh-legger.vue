@@ -72,15 +72,9 @@ const unduhLegger = () => {
     <VCardItem class="pb-4">
       <VCardTitle>Unduh Legger</VCardTitle>
       <template #append>
-        <div class="d-flex flex-wrap align-center gap-3">
-          <VBtnToggle v-model="urut" mandatory density="compact" variant="outlined" divided color="primary">
-            <VBtn value="nama" prepend-icon="tabler-sort-a-z">Urut Nama</VBtn>
-            <VBtn value="peringkat" prepend-icon="tabler-trophy">Urut Peringkat</VBtn>
-          </VBtnToggle>
-          <VBtn prepend-icon="tabler-file-type-xls" @click="unduhLegger">
-            Unduh Legger
-          </VBtn>
-        </div>
+        <VBtn prepend-icon="tabler-file-type-xls" @click="unduhLegger">
+          Unduh Legger
+        </VBtn>
       </template>
     </VCardItem>
     <template v-if="loading.body">
@@ -91,8 +85,7 @@ const unduhLegger = () => {
     </template>
     <template v-else>
       <LeggerTabel v-if="arrayData.siswa.length" :siswa="arrayData.siswa" :pembelajaran="arrayData.pembelajaran"
-        :merdeka="!!defaultForm.merdeka" :is-ppa="!!defaultForm.is_ppa" :urut="urut" />
-
+        :merdeka="!!defaultForm.merdeka" :is-ppa="!!defaultForm.is_ppa" v-model:urut="urut" />
     </template>
   </VCard>
 </template>

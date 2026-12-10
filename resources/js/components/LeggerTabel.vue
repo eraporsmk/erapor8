@@ -11,8 +11,9 @@ const props = defineProps({
   pembelajaran: { type: Array, required: true },
   merdeka: { type: Boolean, default: false },
   isPpa: { type: Boolean, default: false },
-  urut: { type: String, default: 'nama' }, // 'nama' | 'peringkat'
 })
+// Urutan tabel (v-model:urut di halaman, dipakai juga untuk ?urut= saat unduh Excel): 'nama' | 'peringkat'
+const urut = defineModel('urut', { type: String, default: 'nama' })
 
 // Warna peringkat 1–3: hijau, biru, kuning (transparan agar terbaca di tema terang & gelap).
 const WARNA = {
@@ -73,7 +74,7 @@ const baris = computed(() => {
   data.forEach(item => {
     if (item.total !== null) item.peringkat = totalUrut.findIndex(total => total <= item.total) + 1
   })
-  if (props.urut === 'peringkat') {
+  if (urut.value === 'peringkat') {
     // Stabil: peringkat sama tetap urut nama (data dari server sudah urut nama).
     return [...data].sort((a, b) => (a.peringkat ?? Infinity) - (b.peringkat ?? Infinity))
   }
@@ -84,16 +85,36 @@ const gayaBaris = peringkat => WARNA[peringkat] ? { backgroundColor: WARNA[perin
 </script>
 
 <template>
+  <VDivider />
+  <VCardText class="d-flex flex-wrap align-center gap-x-6 gap-y-3 py-4">
+    <div class="d-flex align-center gap-2">
+      <span class="text-body-2 text-medium-emphasis me-1">Urutkan:</span>
+      <VBtn size="small" color="primary" :variant="urut === 'nama' ? 'flat' : 'tonal'" prepend-icon="tabler-sort-a-z"
+        @click="urut = 'nama'">
+        Nama
+      </VBtn>
+      <VBtn size="small" color="primary" :variant="urut === 'peringkat' ? 'flat' : 'tonal'" prepend-icon="tabler-trophy"
+        @click="urut = 'peringkat'">
+        Peringkat
+      </VBtn>
+    </div>
+    <div class="d-flex flex-wrap align-center gap-3 text-body-2">
+      <span v-for="(warna, peringkat) in WARNA" :key="peringkat" class="d-flex align-center gap-1">
+        <span class="legger-titik" :style="{ backgroundColor: warna.chip }" />
+        Peringkat {{ peringkat }}
+      </span>
+    </div>
+  </VCardText>
   <VTable class="text-no-wrap">
     <thead>
       <tr>
         <th class="text-center align-middle" :rowspan="merdeka || isPpa ? 1 : 2">Peserta Didik</th>
+        <th class="text-center align-middle" :rowspan="merdeka || isPpa ? 1 : 2">Peringkat</th>
+        <th class="text-center align-middle" :rowspan="merdeka || isPpa ? 1 : 2">Total</th>
         <th v-for="pembelajaran in pembelajaran" :key="pembelajaran.pembelajaran_id" class="text-center"
           :colspan="merdeka || isPpa || pembelajaran.rombongan_belajar.jenis_rombel != '1' ? 1 : 3">
           {{ pembelajaran.nama_mata_pelajaran }}
         </th>
-        <th class="text-center align-middle" :rowspan="merdeka || isPpa ? 1 : 2">Total</th>
-        <th class="text-center align-middle" :rowspan="merdeka || isPpa ? 1 : 2">Peringkat</th>
         <th class="text-center align-middle" :rowspan="merdeka || isPpa ? 1 : 2">S</th>
         <th class="text-center align-middle" :rowspan="merdeka || isPpa ? 1 : 2">I</th>
         <th class="text-center align-middle" :rowspan="merdeka || isPpa ? 1 : 2">A</th>
@@ -114,8 +135,6 @@ const gayaBaris = peringkat => WARNA[peringkat] ? { backgroundColor: WARNA[perin
         <td>
           <ProfileSiswa :item="item.siswa" />
         </td>
-        <td v-for="(nilai, index) in item.kolom" :key="index" class="text-center">{{ nilai }}</td>
-        <td class="text-center font-weight-medium">{{ item.total ?? '-' }}</td>
         <td class="text-center">
           <VChip v-if="WARNA[item.peringkat]" :color="WARNA[item.peringkat].chip" variant="elevated" size="small"
             class="font-weight-bold">
@@ -123,6 +142,8 @@ const gayaBaris = peringkat => WARNA[peringkat] ? { backgroundColor: WARNA[perin
           </VChip>
           <span v-else>{{ item.peringkat ?? '-' }}</span>
         </td>
+        <td class="text-center font-weight-medium">{{ item.total ?? '-' }}</td>
+        <td v-for="(nilai, index) in item.kolom" :key="index" class="text-center">{{ nilai }}</td>
         <td class="text-center">{{ item.siswa.anggota_rombel?.absensi?.sakit ?? '-' }}</td>
         <td class="text-center">{{ item.siswa.anggota_rombel?.absensi?.izin ?? '-' }}</td>
         <td class="text-center">{{ item.siswa.anggota_rombel?.absensi?.alpa ?? '-' }}</td>
@@ -130,3 +151,12 @@ const gayaBaris = peringkat => WARNA[peringkat] ? { backgroundColor: WARNA[perin
     </tbody>
   </VTable>
 </template>
+
+<style scoped>
+.legger-titik {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+</style>
