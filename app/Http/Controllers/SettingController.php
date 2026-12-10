@@ -306,90 +306,14 @@ class SettingController extends Controller
                 );
             }
         }
+        // TTD kepala sekolah & ukuran/margin-nya berlaku per TAHUN PELAJARAN (Ganjil & Genap sama) — lihat
+        // setting_per_tahun() di functions.php. Dulu per semester: semester Genap harus unggah & atur ulang.
         if($request->ttd_kepsek){
             $ttd_kepsek = $request->ttd_kepsek->store('images', 'public');
-            Setting::updateOrCreate(
-                [
-                    'key' => 'ttd_kepsek',
-                    'sekolah_id' => request()->sekolah_id,
-                    'semester_id' => request()->semester_aktif,
-                ],
-                [
-                    'value' => '/storage/images/'.basename($ttd_kepsek),
-                ]
-            );
+            simpan_setting_per_tahun('ttd_kepsek', $request->sekolah_id, $request->semester_aktif, '/storage/images/'.basename($ttd_kepsek));
         }
-        if($request->ttd_tinggi){
-            Setting::updateOrCreate(
-                [
-                    'key' => 'ttd_tinggi',
-                    'sekolah_id' => $request->sekolah_id,
-                    'semester_id' => request()->semester_aktif,
-                ],
-                [
-                    'value' => $request->ttd_tinggi,
-                ]
-            );
-        } else {
-            Setting::where(function($query){
-                $query->where('key', 'ttd_tinggi');
-                $query->where('semester_id', request()->semester_aktif);
-                $query->where('sekolah_id',  request()->sekolah_id);
-            })->delete();
-        }
-        if($request->ttd_lebar){
-            Setting::updateOrCreate(
-                [
-                    'key' => 'ttd_lebar',
-                    'sekolah_id' => $request->sekolah_id,
-                    'semester_id' => request()->semester_aktif,
-                ],
-                [
-                    'value' => $request->ttd_lebar,
-                ]
-            );
-        } else {
-            Setting::where(function($query){
-                $query->where('key', 'ttd_lebar');
-                $query->where('semester_id', request()->semester_aktif);
-                $query->where('sekolah_id',  request()->sekolah_id);
-            })->delete();
-        }
-        if($request->ttd_top){
-            Setting::updateOrCreate(
-                [
-                    'key' => 'ttd_top',
-                    'sekolah_id' => $request->sekolah_id,
-                    'semester_id' => request()->semester_aktif,
-                ],
-                [
-                    'value' => $request->ttd_top,
-                ]
-            );
-        } else {
-            Setting::where(function($query){
-                $query->where('key', 'ttd_top');
-                $query->where('semester_id', request()->semester_aktif);
-                $query->where('sekolah_id',  request()->sekolah_id);
-            })->delete();
-        }
-        if($request->ttd_left){
-            Setting::updateOrCreate(
-                [
-                    'key' => 'ttd_left',
-                    'sekolah_id' => $request->sekolah_id,
-                    'semester_id' => request()->semester_aktif,
-                ],
-                [
-                    'value' => $request->ttd_left,
-                ]
-            );
-        } else {
-            Setting::where(function($query){
-                $query->where('key', 'ttd_left');
-                $query->where('semester_id', request()->semester_aktif);
-                $query->where('sekolah_id',  request()->sekolah_id);
-            })->delete();
+        foreach(['ttd_tinggi', 'ttd_lebar', 'ttd_top', 'ttd_left'] as $kunci){
+            simpan_setting_per_tahun($kunci, $request->sekolah_id, $request->semester_aktif, $request->{$kunci} ?: NULL);
         }
         if($request->photo){
             $sekolah = Sekolah::find($request->sekolah_id);
@@ -453,8 +377,11 @@ class SettingController extends Controller
     }
     public function reset_setting(){
         // sekolah_id dikirim oleh setelan per sekolah (logo dinas, gambar kop) agar sekolah lain tidak ikut terhapus.
+        // Setelan per tahun (TTD kepala sekolah) + semester_id: hanya tahun pelajaran itu yang dihapus.
         Setting::where('key', request()->data)
             ->when(request()->sekolah_id, fn ($query) => $query->where('sekolah_id', request()->sekolah_id))
+            ->when(request()->semester_id && in_array(request()->data, setting_per_tahun(), true),
+                fn ($query) => $query->where('semester_id', 'like', substr(request()->semester_id, 0, 4) . '_'))
             ->delete();
     }
     /**

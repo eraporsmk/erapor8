@@ -195,12 +195,14 @@ const dateConfig = ref({
   altFormat: "j F Y",
   altInput: true,
 });
-const resetSetting = async (data, perSekolah = false) => {
+// perTahun: TTD kepala sekolah berlaku per tahun pelajaran → hapus hanya tahun ini, sekolah ini
+const resetSetting = async (data, perSekolah = false, perTahun = false) => {
   await $api('/setting/reset-setting', {
     method: 'POST',
     body: {
       data: data,
       ...(perSekolah ? { sekolah_id: $user.sekolah_id } : {}),
+      ...(perTahun ? { semester_id: $semester.semester_id } : {}),
     },
     onResponse() {
       fetchData()
@@ -269,7 +271,11 @@ const resetSetting = async (data, perSekolah = false) => {
                 <VCol cols="12">
                   <VCard variant="outlined">
                     <VCardText>
-                      <h6 class="text-h6 mb-3">Kepala Sekolah</h6>
+                      <h6 class="text-h6 mb-1">Kepala Sekolah</h6>
+                      <p class="text-body-2 mb-3">
+                        Scan TTD, tinggi, lebar &amp; margin berlaku untuk satu tahun pelajaran {{ $semester.nama.split(' ')[0] }}
+                        (semester Ganjil &amp; Genap). Tahun pelajaran berikutnya diunggah/diatur lagi.
+                      </p>
                       <VRow>
                         <VCol cols="12" md="6">
                           <div v-if="tddKepsek" class="ttd-kepsek-pratinjau mb-2">
@@ -278,7 +284,7 @@ const resetSetting = async (data, perSekolah = false) => {
                           <VFileInput id="ttd_kepsek" v-model="form.ttd_kepsek" :error-messages="errors.ttd_kepsek"
                             accept="image/*" :label="tddKepsek ? 'Ganti Scan TTD Kepala Sekolah' : 'Unggah Scan TTD Kepala Sekolah'">
                             <template v-if="tddKepsek" #append>
-                              <VIcon icon="tabler-trash" color="error" size="26" @click="resetSetting('ttd_kepsek')" />
+                              <VIcon icon="tabler-trash" color="error" size="26" @click="resetSetting('ttd_kepsek', true, true)" />
                             </template>
                           </VFileInput>
                         </VCol>

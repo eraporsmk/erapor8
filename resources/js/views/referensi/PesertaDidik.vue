@@ -46,6 +46,17 @@ if (props.status == 'password') {
             sortable: false,
         },
     ]
+} else if (props.status == 'keluar') {
+    // Siswa keluar: kelas terakhir & semester keluar (siswa ini tidak lagi tercatat di rombel semester aktif)
+    headers.value = [
+        { title: 'Nama', key: 'nama', sortable: true },
+        { title: 'NIK', key: 'nik', align: 'center', sortable: true },
+        { title: 'L/P', key: 'jenis_kelamin', align: 'center', sortable: true },
+        { title: 'Tempat, Tanggal Lahir', key: 'tempat_tanggal_lahir', sortable: false },
+        { title: 'Kelas Terakhir', key: 'kelas_terakhir', align: 'center', sortable: false },
+        { title: 'Keluar', key: 'semester_keluar', sortable: true },
+        { title: 'detil', key: 'detil', align: 'center', sortable: false },
+    ]
 } else {
     headers.value = [
         {
@@ -89,21 +100,25 @@ if (props.status == 'password') {
         },
     ]
 }
+const keluar = props.status == 'keluar'
 const options = ref({
+    semesterKeluar: null,
     tingkat: null,
     jurusanSpId: null,
     rombonganBelajarId: null,
     page: 1,
     itemsPerPage: 10,
     searchQuery: '',
-    sortby: 'nama',
-    sortbydesc: 'ASC',
+    // Keluar: terbaru dulu
+    sortby: keluar ? 'semester_keluar' : 'nama',
+    sortbydesc: keluar ? 'DESC' : 'ASC',
 });
 const loadingTable = ref(false)
 const items = ref([])
 const total = ref(0)
 const dataJurusan = ref([])
 const dataRombel = ref([])
+const dataSemesterKeluar = ref([])
 const updateSortBy = (val) => {
     options.value.sortby = val[0]?.key
     options.value.sortbydesc = val[0]?.order
@@ -119,6 +134,7 @@ const fetchData = async () => {
                 sekolah_id: $user.sekolah_id,
                 semester_id: $semester.semester_id,
                 periode_aktif: $semester.nama,
+                semester_keluar: options.value.semesterKeluar,
                 tingkat: options.value.tingkat,
                 jurusan_sp_id: options.value.jurusanSpId,
                 rombongan_belajar_id: options.value.rombonganBelajarId,
@@ -135,6 +151,7 @@ const fetchData = async () => {
         total.value = getData.data.total
         dataJurusan.value = getData.jurusan_sp
         dataRombel.value = getData.rombel
+        dataSemesterKeluar.value = getData.semester_keluar ?? []
     } catch (error) {
         console.error(error);
     } finally {
@@ -158,7 +175,7 @@ watch(() => options.value.searchQuery, () => {
 // Tingkat/jurusan diganti → rombel yang terpilih belum tentu masih cocok, jadi dikosongkan (dulu tetap terkirim
 // walau tak tampil di daftar = filter "tersembunyi", hasil kosong/aneh). Pengosongan memicu watcher ini sekali lagi
 // dan baru saat itulah data dimuat → tetap SATU permintaan.
-watch(() => [options.value.tingkat, options.value.jurusanSpId, options.value.rombonganBelajarId], (baru, lama) => {
+watch(() => [options.value.tingkat, options.value.jurusanSpId, options.value.rombonganBelajarId, options.value.semesterKeluar], (baru, lama) => {
     const indukBerubah = baru[0] !== lama[0] || baru[1] !== lama[1]
     if (indukBerubah && options.value.rombonganBelajarId) {
         options.value.rombonganBelajarId = null
@@ -265,18 +282,28 @@ const dataStatus = ['Anak Kandung', 'Anak Tiri', 'Anak Angkat'];
         </VCardItem>
         <VDivider />
         <VCardText>
+            <p v-if="keluar" class="text-body-2 mb-4">
+                Semua siswa yang tercatat keluar (mutasi, mengundurkan diri, dll.) dari sinkron Dapodik, sampai semester
+                aktif. Filter tingkat, jurusan &amp; rombel memakai <strong>kelas terakhir</strong> siswa di sekolah ini.
+            </p>
             <VRow>
-                <VCol cols="12" sm="4">
+                <VCol v-if="keluar" cols="12" sm="3">
+                    <AppSelect v-model="options.semesterKeluar" placeholder="Semua Semester Keluar"
+                        :items="dataSemesterKeluar" clearable clear-icon="tabler-x" />
+                </VCol>
+                <VCol cols="12" :sm="keluar ? 3 : 4">
                     <AppSelect v-model="options.tingkat" placeholder="== Filter Tingkat Kelas" :items="tingkatKelas"
                         clearable clear-icon="tabler-x" />
                 </VCol>
-                <VCol cols="12" sm="4">
+                <VCol cols="12" :sm="keluar ? 3 : 4">
                     <AppSelect v-model="options.jurusanSpId" placeholder="== Filter Jurusan ==" :items="dataJurusan"
                         item-title="nama_jurusan_sp" item-value="jurusan_sp_id" clearable clear-icon="tabler-x" />
                 </VCol>
-                <VCol cols="12" sm="4">
-                    <AppSelect v-model="options.rombonganBelajarId" placeholder="== Filter Rombel" :items="dataRombel"
-                        item-title="nama" item-value="rombongan_belajar_id" clearable clear-icon="tabler-x" />
+                <VCol cols="12" :sm="keluar ? 3 : 4">
+                    <AppAutocomplete v-model="options.rombonganBelajarId"
+                        :placeholder="keluar ? 'Semua Kelas Terakhir' : '== Filter Rombel'" :items="dataRombel"
+                        item-title="nama" item-value="rombongan_belajar_id" clearable clear-icon="tabler-x"
+                        no-data-text="Tidak ada rombel" />
                 </VCol>
             </VRow>
         </VCardText>
@@ -320,6 +347,15 @@ const dataStatus = ['Anak Kandung', 'Anak Tiri', 'Anak Angkat'];
             </template>
             <template #item.agama="{ item }">
                 {{ item.agama?.nama }}
+            </template>
+            <template #item.kelas_terakhir="{ item }">
+                <VChip v-if="item.kelas_terakhir" size="small" label color="secondary" variant="tonal">
+                    {{ item.kelas_terakhir }}
+                </VChip>
+                <span v-else>-</span>
+            </template>
+            <template #item.semester_keluar="{ item }">
+                {{ item.semester_keluar_nama ?? item.semester_keluar }}
             </template>
             <template #item.kelas="{ item }">
                 {{ item.anggota_rombel?.rombongan_belajar?.nama }}
