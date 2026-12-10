@@ -50,7 +50,6 @@ if (props.status == 'password') {
     // Siswa keluar: kelas terakhir & semester keluar (siswa ini tidak lagi tercatat di rombel semester aktif)
     headers.value = [
         { title: 'Nama', key: 'nama', sortable: true },
-        { title: 'NIK', key: 'nik', align: 'center', sortable: true },
         { title: 'L/P', key: 'jenis_kelamin', align: 'center', sortable: true },
         { title: 'Tempat, Tanggal Lahir', key: 'tempat_tanggal_lahir', sortable: false },
         { title: 'Kelas Terakhir', key: 'kelas_terakhir', align: 'center', sortable: false },
