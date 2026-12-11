@@ -757,7 +757,11 @@ class SinkronisasiController extends Controller
     }
     public function synchronizer(){
         set_time_limit(0);
-        $items = json_decode(prepare_receive(request()->json));
+        $rawJson = request()->json;
+        $items = json_decode(prepare_receive($rawJson));
+        if (request()->table === 'cek_patch') {
+            return $this->cekPatchFromSynchronizer();
+        }
         if (request()->table === 'update_admin') {
             return $this->updateAdminFromSynchronizer($items);
         }
@@ -769,6 +773,13 @@ class SinkronisasiController extends Controller
         }
         if (request()->table === 'mark_matev_terkirim') {
             return $this->markMatevTerkirimFromSynchronizer($items);
+        }
+        if (!empty($rawJson) && !is_array($items) && !is_object($items)) {
+            return response()->json([
+                'processed' => 0,
+                'errors'    => [],
+                'message'   => 'Payload JSON tidak valid atau gagal didekode oleh server e-Rapor.',
+            ], 422);
         }
         $function = 'simpan_'.str_replace('-', '_', request()->table);
         $result = [];
@@ -1043,12 +1054,33 @@ class SinkronisasiController extends Controller
     }
 
     /**
+     * Return patch version and supported Synchronizer capabilities.
+     */
+    private function cekPatchFromSynchronizer()
+    {
+        return response()->json([
+            'success' => true,
+            'patch_version' => '2026-12-10',
+            'capabilities' => [
+                'cek_count',
+                'cek_patch',
+                'update_admin',
+                'list_matev_pending',
+                'export_nilai_rombel',
+                'mark_matev_terkirim',
+                'nullable_pembelajaran_guru',
+            ],
+        ]);
+    }
+
+    /**
      * Update the school Administrator email & password from Synchronizer.
      * Protected by auth.apikey + strict X-Api-Key/NPSN ownership checks.
      */
     private function updateAdminFromSynchronizer($items)
     {
-        [$payload, $sekolah, $errorResponse] = $this->verifySynchronizerSchoolOwnership($items);
+        try {
+            [$payload, $sekolah, $errorResponse] = $this->verifySynchronizerSchoolOwnership($items);
         if ($errorResponse) {
             return $errorResponse;
         }
@@ -1128,11 +1160,17 @@ class SinkronisasiController extends Controller
             $adminUser->save();
         }
 
-        return response()->json([
-            'success' => true,
-            'email' => $email,
-            'message' => 'Akun Administrator e-Rapor berhasil diperbarui ke ' . $email . '.',
-        ]);
+            return response()->json([
+                'success' => true,
+                'email' => $email,
+                'message' => 'Akun Administrator e-Rapor berhasil diperbarui ke ' . $email . '.',
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Terjadi kesalahan internal saat memperbarui akun Administrator e-Rapor: ' . $e->getMessage(),
+            ], 500);
+        }
     }
 
     /**

@@ -851,32 +851,42 @@ function insert_mata_pelajaran($data){
 function simpan_pembelajaran($data){
     $data = array_to_object($data);
     $find = RombonganBelajar::find($data->rombongan_belajar_id);
-    simpan_ptk($data->ptk_terdaftar);
+    if (!$find) {
+        $trashed = RombonganBelajar::withTrashed()->find($data->rombongan_belajar_id);
+        $mapelLabel = $data->nama_mata_pelajaran ?? ($data->mata_pelajaran_id ?? '-');
+        if ($trashed) {
+            throw new \RuntimeException("Rombongan belajar ({$data->rombongan_belajar_id}) berstatus terhapus di e-Rapor untuk mapel {$mapelLabel}.");
+        }
+        throw new \RuntimeException("Rombongan belajar ({$data->rombongan_belajar_id}) belum ada di e-Rapor untuk mapel {$mapelLabel} (sinkronkan Rombongan Belajar terlebih dahulu).");
+    }
+    $ptkId = null;
+    if (!empty($data->ptk_terdaftar)) {
+        simpan_ptk($data->ptk_terdaftar);
+        $ptkId = $data->ptk_terdaftar->ptk_id ?? null;
+    }
     insert_mata_pelajaran($data->mata_pelajaran);
-    if($find){
-        Pembelajaran::withTrashed()->updateOrCreate(
-            [
-                'pembelajaran_id' => $data->pembelajaran_id
-            ],
-            [
-                'pembelajaran_id_dapodik' => $data->pembelajaran_id,
-                'induk_pembelajaran_id' => $data->induk_pembelajaran_id,
-                'semester_id' => $data->semester_id,
-                'sekolah_id'				=> request()->sekolah_id,
-                'rombongan_belajar_id'		=> $data->rombongan_belajar_id,
-                'guru_id'					=> $data->ptk_terdaftar->ptk_id,
-                'mata_pelajaran_id'			=> $data->mata_pelajaran_id,
-                'nama_mata_pelajaran'		=> $data->nama_mata_pelajaran,
-                'kkm'						=> 0,
-                'is_dapodik'				=> 1,
-                'last_sync'					=> Carbon::now()->subDays(30),
-                'deleted_at'                => NULL,
-            ]
-        );
-        if (!empty($data->sub_mapel) && is_iterable($data->sub_mapel)) {
-            foreach($data->sub_mapel as $sup){
-                simpan_pembelajaran($sup);
-            }
+    Pembelajaran::withTrashed()->updateOrCreate(
+        [
+            'pembelajaran_id' => $data->pembelajaran_id
+        ],
+        [
+            'pembelajaran_id_dapodik' => $data->pembelajaran_id,
+            'induk_pembelajaran_id' => $data->induk_pembelajaran_id,
+            'semester_id' => $data->semester_id,
+            'sekolah_id'				=> request()->sekolah_id,
+            'rombongan_belajar_id'		=> $data->rombongan_belajar_id,
+            'guru_id'					=> $ptkId,
+            'mata_pelajaran_id'			=> $data->mata_pelajaran_id,
+            'nama_mata_pelajaran'		=> $data->nama_mata_pelajaran,
+            'kkm'						=> 0,
+            'is_dapodik'				=> 1,
+            'last_sync'					=> Carbon::now()->subDays(30),
+            'deleted_at' => NULL,
+        ]
+    );
+    if (!empty($data->sub_mapel) && is_iterable($data->sub_mapel)) {
+        foreach($data->sub_mapel as $sup){
+            simpan_pembelajaran($sup);
         }
     }
 }

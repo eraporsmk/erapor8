@@ -28,12 +28,7 @@ class PklController extends Controller
             ->when($rombonganBelajarId, function ($query) use ($rombonganBelajarId) {
                 $query->where('rombongan_belajar_id', $rombonganBelajarId);
             })
-            ->where(function ($query) use ($guruId) {
-                $query->where('guru_pengajar_id', $guruId)
-                    ->orWhereHas('rombongan_belajar.anggota_rombel.peserta_didik.anggota_akt_pd.akt_pd.bimbing_pd', function ($q) use ($guruId) {
-                        $q->where('guru_id', $guruId);
-                    });
-            })
+            ->where('guru_pengajar_id', $guruId)
             ->pluck('guru_id')
             ->filter()
             ->all();

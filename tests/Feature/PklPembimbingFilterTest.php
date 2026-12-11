@@ -975,4 +975,27 @@ class PklPembimbingFilterTest extends TestCase
             collect($resIdaPkl->json())->pluck('rombongan_belajar_id')->all()
         );
     }
+
+    public function test_generate_pengguna_ptk_guards_default_password_column_and_assigns_pembimbing(): void
+    {
+        $f = $this->createPklFixture();
+        $semester = Semester::find($f['semesterId']);
+
+        $res = $this->actingAs($f['user'])->postJson('/api/setting/generate-pengguna', [
+            'aksi' => 'ptk',
+            'semester_id' => $f['semesterId'],
+            'sekolah_id' => $f['sekolahId'],
+            'periode_aktif' => $semester->nama,
+        ]);
+
+        $res->assertStatus(200)->assertJson(['color' => 'success']);
+
+        $userDwi = User::where('guru_id', $f['guruDwiAdhi']->guru_id)->first();
+        $this->assertNotNull($userDwi);
+        $this->assertTrue($userDwi->hasRole('pembimbing', $semester->nama));
+
+        $source = file_get_contents(app_path('Http/Controllers/SettingController.php'));
+        $this->assertSame(1, preg_match_all('/User::ensureDefaultPasswordColumn\(\)/', $source));
+        $this->assertStringContainsString("method_exists(User::class, 'ensureDefaultPasswordColumn')", $source);
+    }
 }

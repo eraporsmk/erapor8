@@ -608,7 +608,7 @@ class SettingController extends Controller
             $update = $user->removeRole(request()->role, request()->periode_aktif);
         }
         if(request()->aksi == 'reset-password'){
-            User::ensureDefaultPasswordColumn();
+            $this->ensureDefaultPasswordColumnIfAvailable();
             $text_success = 'Password pengguna berhasil direset';
             $text_failed = 'Password pengguna gagal direset.';
             if(!$user->default_password){
@@ -671,7 +671,7 @@ class SettingController extends Controller
         return response()->json($data);
     }
     private function generate_ptk(){
-        User::ensureDefaultPasswordColumn();
+        $this->ensureDefaultPasswordColumnIfAvailable();
         $insert = 0;
         $data = Ptk::where(function($query){
             $query->whereDoesntHave('ptk_keluar', function($query){
@@ -803,8 +803,14 @@ class SettingController extends Controller
             })
             ->exists();
     }
+    private function ensureDefaultPasswordColumnIfAvailable(): void
+    {
+        if (method_exists(User::class, 'ensureDefaultPasswordColumn')) {
+            User::ensureDefaultPasswordColumn();
+        }
+    }
     private function generate_pd(){
-        User::ensureDefaultPasswordColumn();
+        $this->ensureDefaultPasswordColumnIfAvailable();
         $insert = 0;
         $role = Role::where('name', 'siswa')->first();
         $adminRole = Role::where('name', 'admin')->first();
