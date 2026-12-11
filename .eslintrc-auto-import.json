@@ -370,6 +370,7 @@
     "data_kompetensi": true,
     "dataKompetensi": true,
     "bentukPenilaian": true,
-    "dataCapaian": true
+    "dataCapaian": true,
+    "buatZipPdf": true
   }
 }

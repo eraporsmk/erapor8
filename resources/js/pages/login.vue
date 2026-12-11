@@ -73,6 +73,7 @@ const applyAuthSession = async (res) => {
   useCookie("semester").value = semester;
   useCookie("roles").value = roles;
   useCookie("profilePhotoPath").value = userData.profile_photo_path;
+  localStorage.removeItem('adminAsal')
   role.value = roles.join(', ')
   loadingButton.value = false
   loadingGoogle.value = false

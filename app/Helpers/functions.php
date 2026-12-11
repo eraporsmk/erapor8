@@ -1,9 +1,12 @@
 <?php
 set_time_limit(0);
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Str;
 use App\Models\Semester;
 use App\Models\Setting;
+use App\Models\Sekolah;
 use App\Models\Pembelajaran;
 use App\Models\Agama;
 use App\Models\MstWilayah;
@@ -51,7 +54,8 @@ function http_client($satuan, $data_sync){
     $response = Http::withOptions([
         'verify' => false,
     ])->withHeaders([
-        'x-api-key' => $data_sync['sekolah_id'],
+        'x-api-key'  => $data_sync['sekolah_id'],
+        'x-api-npsn' => $data_sync['npsn'] ?? NULL,
     ])->retry(3, 100)->post(config('erapor.api_url').$satuan, $data_sync);
     return $response->object();
 }
@@ -296,6 +300,11 @@ function filter_agama_siswa($pembelajaran_id, $rombongan_belajar_id){
         $agama_id[$agama->agama_id] = $nama_agama;
     }
     $get_mapel = Pembelajaran::with('mata_pelajaran')->find($pembelajaran_id);
+    // Mapel tidak ditemukan → NULL (tanpa saring agama). Dulu mengembalikan SELURUH daftar agama → where agama_id =
+    // "Islam" → SQL error 500 di halaman Nilai Akhir.
+    if(!$get_mapel || !$get_mapel->mata_pelajaran){
+        return NULL;
+    }
     if($get_mapel){
         $nama_mapel = str_replace('Pendidikan Agama', '', $get_mapel->mata_pelajaran->nama);
         $nama_mapel = str_replace('KongHuChu', 'Konghuchu', $nama_mapel);
@@ -306,7 +315,7 @@ function filter_agama_siswa($pembelajaran_id, $rombongan_belajar_id){
         $nama_mapel = trim($nama_mapel);
         $agama_id = array_search($nama_mapel, $agama_id);
     }
-    return $agama_id;
+    return $agama_id ?: NULL;
 }
 function keterangan_ukk($n, $lang = 'ID')
 {
@@ -374,7 +383,10 @@ function keterangan_ukk($n, $lang = 'ID')
     return $predikat;
 }
 function get_current_git_commit( $branch='main' ) {
-  if ( $hash = file_get_contents(base_path(sprintf( '.git/refs/heads/%s', $branch ))) ) {
+  // Folder .git di server dimiliki root (deploy via git pull root) → tak terbaca oleh PHP-FPM. Dulu = error 500
+  // di halaman Cek Pembaharuan; kini dianggap "tidak diketahui".
+  $path = base_path(sprintf( '.git/refs/heads/%s', $branch ));
+  if ( is_readable($path) && $hash = @file_get_contents($path) ) {
     return trim($hash);
   } else {
     return false;
@@ -679,7 +691,6 @@ function insert_jurusan($data){
             'jenjang_pendidikan_id' => $data->jenjang_pendidikan_id,
             'jurusan_induk' => ($jurusan_induk) ? $data->jurusan_induk : NULL,
             'level_bidang_id' => $data->level_bidang_id,
-            'deleted_at' => $data->expired_date,
             'last_sync' => Carbon::now()->subDays(30),
             'deleted_at' => NULL,
         ]
@@ -701,7 +712,6 @@ function insert_kurikulum($data){
             'total_sks'					=> $data->total_sks,
             'jenjang_pendidikan_id'		=> $data->jenjang_pendidikan_id,
             'jurusan_id'				=> ($jurusan) ? $data->jurusan_id : NULL,
-            'deleted_at'				=> $data->expired_date,
             'last_sync'					=> Carbon::now()->subDays(30),
             'deleted_at' => NULL,
         ]
@@ -738,7 +748,7 @@ function insert_rombel($data){
     } else {
         $soft_delete = ($data->soft_delete) ? now() : NULL;
     }
-    RombonganBelajar::withTrashed()->updateOrCreate(
+    $rombel = RombonganBelajar::withTrashed()->updateOrCreate(
         [
             'rombongan_belajar_id' => $data->rombongan_belajar_id,
         ],
@@ -754,11 +764,46 @@ function insert_rombel($data){
             'tingkat' => $data->tingkat_pendidikan_id,
             'jenis_rombel' => $data->jenis_rombel,
             'rombel_id_dapodik' => $data->rombongan_belajar_id,
-            'deleted_at' => $soft_delete,
             'last_sync' => Carbon::now()->subDays(30),
             'deleted_at' => NULL,
         ]
     );
+    hapus_rombel_ganda($rombel);
+}
+/**
+ * Rombel GANDA dari sinkron Dapodik: bila rombel dihapus lalu dibuat ulang di Dapodik, ID-nya baru, sehingga
+ * sinkron menambah baris baru dan baris lama (ID yang sudah tidak ada di Dapodik) tetap tampil — mis.
+ * "XII AK BAHASA ASING" dua kali di Matpel Pilihan. Setiap rombel reguler (1) / matpel pilihan (16) yang
+ * diterima dari Dapodik menyingkirkan (soft delete, bisa dipulihkan) rombel lain bernama sama pada sekolah,
+ * semester, jenis & tingkat yang sama — HANYA yang tidak ikut diperbarui sinkron 10 menit terakhir, supaya
+ * dua rombel yang sama-sama masih dikirim Dapodik tidak saling menghapus.
+ *
+ * @return int jumlah rombel ganda yang disingkirkan
+ */
+function hapus_rombel_ganda($rombel){
+    if(!$rombel || !in_array((int) $rombel->jenis_rombel, [1, 16], true)){
+        return 0;
+    }
+    $ganda = RombonganBelajar::where('sekolah_id', $rombel->sekolah_id)
+        ->where('semester_id', $rombel->semester_id)
+        ->where('jenis_rombel', $rombel->jenis_rombel)
+        ->where('tingkat', $rombel->tingkat)
+        ->whereRaw('lower(trim(nama)) = ?', [mb_strtolower(trim($rombel->nama))])
+        ->where('rombongan_belajar_id', '<>', $rombel->rombongan_belajar_id)
+        ->where(function($query){
+            $query->whereNull('updated_at')->orWhere('updated_at', '<', Carbon::now()->subMinutes(10));
+        })
+        ->get();
+    foreach($ganda as $lama){
+        $lama->delete();
+        Log::info('Sinkron Dapodik: rombel ganda disingkirkan', [
+            'nama' => $lama->nama,
+            'semester_id' => $lama->semester_id,
+            'rombel_lama' => $lama->rombongan_belajar_id,
+            'rombel_baru' => $rombel->rombongan_belajar_id,
+        ]);
+    }
+    return $ganda->count();
 }
 function simpan_rombel($data){
     $data = array_to_object($data);
@@ -788,7 +833,6 @@ function simpan_mapel($data){
             'pilihan_kepengawasan'		=> $data->pilihan_kepengawasan,
             'pilihan_buku'				=> $data->pilihan_buku,
             'pilihan_evaluasi'			=> $data->pilihan_evaluasi,
-            'deleted_at'				=> $data->expired_date,
             'last_sync'					=> Carbon::now()->subDays(30),
             'deleted_at' => NULL,
         ]
@@ -825,9 +869,8 @@ function simpan_pembelajaran($data){
                 'nama_mata_pelajaran'		=> $data->nama_mata_pelajaran,
                 'kkm'						=> 0,
                 'is_dapodik'				=> 1,
-                'deleted_at'                => NULL,
                 'last_sync'					=> Carbon::now()->subDays(30),
-                'deleted_at' => NULL,
+                'deleted_at'                => NULL,
             ]
         );
         if (!empty($data->sub_mapel) && is_iterable($data->sub_mapel)) {
@@ -848,8 +891,8 @@ function simpan_anggota_rombel($data, $deleted_at){
             'rombongan_belajar_id' => $data->rombongan_belajar_id,
             'peserta_didik_id' => $data->peserta_didik_id,
             'anggota_rombel_id_dapodik' => $data->anggota_rombel_id,
-            'deleted_at' => $deleted_at,
             'last_sync' => Carbon::now()->subDays(30),
+            'deleted_at' => $deleted_at,
         ]
     );
 }
@@ -967,10 +1010,9 @@ function simpan_pd($data, $deleted_at){
             'alamat_wali' 		=> ($data->alamat_jalan) ?? 0,
             'telp_wali' 		=> ($data->nomor_telepon_seluler) ? safe_substr($data->nomor_telepon_seluler, 20) : 0,
             'kerja_wali' 		=> (isset($data->pekerjaan_id_wali) && in_array($data->pekerjaan_id_wali, $pekerjaan_ids)) ? $data->pekerjaan_id_wali : 1,
-            'deleted_at'        => NULL,
             'active' 			=> 1,
             'last_sync' => Carbon::now()->subDays(30),
-            'deleted_at' => NULL,
+            'deleted_at' => $deleted_at,
         ]
     );
     if(isset($data->anggota_rombel)){
@@ -997,7 +1039,7 @@ function simpan_ekskul($data){
                 'nama_ekskul' => $data->nm_ekskul,
                 'is_dapodik' => 1,
                 'rombongan_belajar_id'	=> $data->rombongan_belajar_id,
-                'alamat_ekskul' => $data->rombongan_belajar->ruang->nm_ruang, 
+                'alamat_ekskul' => $data->rombongan_belajar->ruang?->nm_ruang ?? NULL,
                 'last_sync'	=> Carbon::now()->subDays(30),
                 'deleted_at' => NULL,
             ]

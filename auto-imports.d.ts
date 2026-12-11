@@ -22,6 +22,7 @@ declare global {
   const avatarText: typeof import('./resources/js/@core/utils/formatters.js')['avatarText']
   const bentukPenilaian: typeof import('./resources/js/utils/mixins.js')['bentukPenilaian']
   const betweenValidator: typeof import('./resources/js/@core/utils/validators.js')['betweenValidator']
+  const buatZipPdf: typeof import('./resources/js/utils/zipPdf.js')['buatZipPdf']
   const computed: typeof import('vue')['computed']
   const computedAsync: typeof import('@vueuse/core')['computedAsync']
   const computedEager: typeof import('@vueuse/core')['computedEager']
@@ -392,6 +393,7 @@ declare module 'vue' {
     readonly avatarText: UnwrapRef<typeof import('./resources/js/@core/utils/formatters.js')['avatarText']>
     readonly bentukPenilaian: UnwrapRef<typeof import('./resources/js/utils/mixins.js')['bentukPenilaian']>
     readonly betweenValidator: UnwrapRef<typeof import('./resources/js/@core/utils/validators.js')['betweenValidator']>
+    readonly buatZipPdf: UnwrapRef<typeof import('./resources/js/utils/zipPdf.js')['buatZipPdf']>
     readonly computed: UnwrapRef<typeof import('vue')['computed']>
     readonly computedAsync: UnwrapRef<typeof import('@vueuse/core')['computedAsync']>
     readonly computedEager: UnwrapRef<typeof import('@vueuse/core')['computedEager']>

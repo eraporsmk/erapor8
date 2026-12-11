@@ -36,12 +36,6 @@ const headers = [
     align: 'center',
     sortable: false,
   },
-  {
-    title: 'Aksi',
-    key: 'sinkron',
-    align: 'center',
-    sortable: false,
-  },
 ]
 const items = ref([])
 const total = ref(0)
@@ -111,13 +105,8 @@ const anggota = async (rombongan_belajar_id) => {
     }
   })
 }
-const loadingSinkron = ref([])
-const sinkron = async (ekstrakurikuler_id) => {
-  loadingSinkron.value[ekstrakurikuler_id] = true
-  console.log(ekstrakurikuler_id);
-}
 const reFecthAnggota = async () => {
-  getAnggota(rombonganBelajarId.value)
+  await anggota(rombonganBelajarId.value)
 }
 </script>
 <template>
@@ -159,12 +148,6 @@ const reFecthAnggota = async () => {
             </VBtn>
           </VBadge>
         </template>
-        <template #item.sinkron="{ item }">
-          <VBtn color="error" @click="sinkron(item.ekstrakurikuler_id)" size="x-small"
-            :loading="loadingSinkron[item.ekstrakurikuler_id]" :disabled="loadingSinkron[item.ekstrakurikuler_id]">
-            <VIcon start icon="tabler-refresh" />Sinkron Anggta
-          </VBtn>
-        </template>
         <!-- pagination -->
         <template #bottom>
           <TablePagination v-model:page="options.page" :items-per-page="options.itemsPerPage" :total-items="total" />
@@ -173,6 +156,6 @@ const reFecthAnggota = async () => {
       <!-- SECTION -->
     </VCard>
     <AnggotaRombelDialog v-model:isDialogVisible="showAnggota" v-model:isLoading="isLoading" :dialog-title="dialogTitle"
-      v-model:listData="anggotaRombel" @refresh="reFecthAnggota" />
+      v-model:listData="anggotaRombel" rombel-asal @refresh="reFecthAnggota" />
   </section>
 </template>
