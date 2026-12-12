@@ -180,7 +180,7 @@ const unlinkGoogleAccount = async () => {
           <VCardText v-else>
             <VForm ref="refVForm" @submit.prevent="onFormSubmit">
               <VRow>
-                <VCol cols="8">
+                <VCol cols="12" md="8">
                   <VRow>
                     <VCol cols="12">
                       <VRow no-gutters>
@@ -237,40 +237,39 @@ const unlinkGoogleAccount = async () => {
                     </VCol>
                   </VRow>
                 </VCol>
-                <VCol cols="4" class="text-center">
-                  <VImg :alt="form.name" :src="profilePhotoPath" cover class="mx-auto mb-10" width="250px" />
+                <VCol cols="12" md="4" class="text-center">
+                  <VImg :alt="form.name" :src="profilePhotoPath" cover class="mx-auto mb-4 rounded" width="180"
+                    height="180" />
                   <VFileInput v-model="form.photo" :error-messages="errors.photo" accept="image/*"
                     label="Unggah Foto Profil" />
                 </VCol>
               </VRow>
             </VForm>
           </VCardText>
-          <VCardText></VCardText>
-        </VCard>
-      </VCol>
-      <VCol cols="12" v-if="googleOAuthEnabled || emailBelajar || googleId">
-        <VCard title="Tautan Akun belajar.id">
-          <VDivider />
-          <VCardText class="d-flex align-center justify-space-between flex-wrap gap-4">
-            <div>
-              <div class="text-body-1 font-weight-medium" v-if="emailBelajar || googleId">
-                Tertaut dengan: <strong>{{ emailBelajar || form.email }}</strong>
+          <template v-if="!loadingBody && (googleOAuthEnabled || emailBelajar || googleId)">
+            <VDivider />
+            <VCardText class="d-flex align-center justify-space-between flex-wrap gap-4">
+              <div>
+                <div class="text-subtitle-1 font-weight-medium mb-1">Tautan Akun belajar.id</div>
+                <div class="text-body-2" v-if="emailBelajar || googleId">
+                  Tertaut dengan: <strong>{{ emailBelajar || form.email }}</strong>
+                </div>
+                <div class="text-body-2 text-disabled" v-else>
+                  Belum ada akun belajar.id yang ditautkan. Tautkan agar dapat login tanpa kata sandi e-Rapor.
+                </div>
               </div>
-              <div class="text-body-2 text-disabled" v-else>
-                Belum ada akun belajar.id yang ditautkan. Tautkan agar dapat login tanpa kata sandi e-Rapor.
+              <div class="d-flex flex-wrap gap-3">
+                <VBtn v-if="googleOAuthEnabled" color="primary" variant="tonal" :loading="loadingLink"
+                  @click="linkGoogleAccount">
+                  {{ emailBelajar || googleId ? 'Ganti Akun belajar.id' : 'Tautkan Akun belajar.id' }}
+                </VBtn>
+                <VBtn v-if="emailBelajar || googleId" color="error" variant="outlined" :loading="loadingLink"
+                  @click="unlinkGoogleAccount">
+                  Putuskan Tautan
+                </VBtn>
               </div>
-            </div>
-            <div class="d-flex gap-3">
-              <VBtn v-if="googleOAuthEnabled" color="primary" variant="tonal" :loading="loadingLink"
-                @click="linkGoogleAccount">
-                {{ emailBelajar || googleId ? 'Ganti Akun belajar.id' : 'Tautkan Akun belajar.id' }}
-              </VBtn>
-              <VBtn v-if="emailBelajar || googleId" color="error" variant="outlined" :loading="loadingLink"
-                @click="unlinkGoogleAccount">
-                Putuskan Tautan
-              </VBtn>
-            </div>
-          </VCardText>
+            </VCardText>
+          </template>
         </VCard>
       </VCol>
     </VRow>

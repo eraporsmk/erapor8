@@ -376,4 +376,20 @@ class SocialAuthTest extends TestCase
         ]);
         $reuse->assertStatus(422);
     }
+
+    public function test_profile_page_embeds_belajar_id_linking_inside_main_card_and_constrains_photo_height(): void
+    {
+        $content = file_get_contents(resource_path('js/pages/profile.vue'));
+        $this->assertNotFalse($content);
+
+        // Tautan Akun belajar.id must be integrated inside the single main VCard, not a second card below the fold
+        $this->assertSame(1, substr_count($content, '<VCard '), 'profile.vue should use a single VCard so belajar.id linking stays above the fold');
+        $this->assertStringContainsString('Tautan Akun belajar.id', $content);
+
+        // Empty VCardText spacer should be removed
+        $this->assertStringNotContainsString('<VCardText></VCardText>', $content);
+
+        // Profile photo VImg must constrain height/max-height so tall portrait photos do not push content down
+        $this->assertMatchesRegularExpression('/<VImg\b[^>]*\b(?:max-height|height)=["\']?\d+/', $content);
+    }
 }
