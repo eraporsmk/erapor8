@@ -42,23 +42,11 @@
                 <td>{{ $siswa->nisn }}</td>
                 @foreach ($all_pembelajaran as $pembelajaran)
                     <?php
-                    $nilai = 0;
-                    if ($merdeka) {
-                        if ($pembelajaran->rombongan_belajar->jenis_rombel == 1) {
-                            $nilai = $pembelajaran->nilai_akhir_kurmer()->where('anggota_rombel_id', $siswa->anggota_rombel->anggota_rombel_id)->first();
-                        } else {
-                            if ($siswa->anggota_pilihan) {
-                                $nilai = $pembelajaran->nilai_akhir_kurmer()->where('anggota_rombel_id', $siswa->anggota_pilihan->anggota_rombel_id)->first();
-                            }
-                        }
-                    } else {
-                        if ($pembelajaran->rombongan_belajar->jenis_rombel == 1) {
-                            $nilai = $pembelajaran->nilai_akhir_pengetahuan()->where('anggota_rombel_id', $siswa->anggota_rombel->anggota_rombel_id)->first();
-                        } else {
-                            if ($siswa->anggota_pilihan) {
-                                $nilai = $pembelajaran->nilai_akhir_pengetahuan()->where('anggota_rombel_id', $siswa->anggota_pilihan->anggota_rombel_id)->first();
-                            }
-                        }
+                    $anggotaId = $anggotaPerRombel[$pembelajaran->rombongan_belajar_id]->get($siswa->peserta_didik_id);
+                    $nilai = null;
+                    if ($anggotaId !== null) {
+                        $relasi = $merdeka ? $pembelajaran->nilai_akhir_kurmer() : $pembelajaran->nilai_akhir_pengetahuan();
+                        $nilai = $relasi->where('anggota_rombel_id', $anggotaId)->first();
                     }
                     ?>
                     <td>{{ $nilai ? $nilai->nilai : '-' }}</td>
@@ -70,3 +58,4 @@
         @endforeach
     </tbody>
 </table>
+

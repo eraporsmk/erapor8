@@ -6,6 +6,7 @@ use Illuminate\Contracts\View\View;
 use Maatwebsite\Excel\Concerns\FromView;
 use Maatwebsite\Excel\Concerns\Exportable;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
+use App\Models\AnggotaRombel;
 use App\Models\PesertaDidik;
 use App\Models\Pembelajaran;
 use App\Models\RombonganBelajar;
@@ -33,23 +34,28 @@ class LeggerNilaiKurmerExport implements FromView, ShouldAutoSize
                 $query->where('rombongan_belajar_id', $this->rombongan_belajar_id);
                 $query->with(['absensi']);
             },
-            'anggota_pilihan' => function($query){
-                $query->where('semester_id', $this->semester_id);
-            }
+
         ])->orderByRaw('LOWER(nama) ASC')->get();
-		$all_pembelajaran = Pembelajaran::with(['rombongan_belajar'])->where(function($query){
-            $query->whereHas('rombongan_belajar', function($query){
-                $query->where('sekolah_id', $this->sekolah_id);
-                $query->where('semester_id', $this->semester_id);
-                $query->where('guru_id', $this->rombongan_belajar->guru_id);
-            });
-            $query->whereNotNull('kelompok_id');
-            $query->whereNotNull('no_urut');
-            $query->whereNull('induk_pembelajaran_id');
-        })->orderBy('kelompok_id', 'asc')->orderBy('no_urut', 'asc')->get();
+		$pilihan = AnggotaRombel::whereIn('peserta_didik_id', $data_siswa->modelKeys())
+            ->where('semester_id', $this->semester_id)
+            ->whereHas('rombongan_belajar', function ($query) {
+                $query->where('sekolah_id', $this->sekolah_id)
+                    ->where('semester_id', $this->semester_id)
+                    ->where('jenis_rombel', 16);
+            })->get();
+        $anggotaPerRombel = $pilihan->groupBy('rombongan_belajar_id')->map(function ($anggota) {
+            return $anggota->pluck('anggota_rombel_id', 'peserta_didik_id');
+        });
+        $anggotaPerRombel->put($this->rombongan_belajar_id, $data_siswa->pluck('anggota_rombel.anggota_rombel_id', 'peserta_didik_id'));
+        $all_pembelajaran = Pembelajaran::whereIn('rombongan_belajar_id', $anggotaPerRombel->keys())
+            ->whereNotNull('kelompok_id')
+            ->whereNotNull('no_urut')
+            ->whereNull('induk_pembelajaran_id')
+            ->orderBy('kelompok_id')->orderBy('no_urut')->get();
         $semester = Semester::find($this->semester_id);
 		$params = array(
-			'data_siswa' => $data_siswa,
+			'anggotaPerRombel' => $anggotaPerRombel,
+            'data_siswa' => $data_siswa,
 			'all_pembelajaran'	=> $all_pembelajaran,
             'rombongan_belajar' => RombonganBelajar::with(['sekolah'])->find($this->rombongan_belajar_id),
             'merdeka' => $this->merdeka,
@@ -58,3 +64,4 @@ class LeggerNilaiKurmerExport implements FromView, ShouldAutoSize
 		return view('laporan.legger_nilai_kurmer', $params);
     }
 }
+
