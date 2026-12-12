@@ -60,7 +60,10 @@ class UpdateSmt extends Command
             }
         }
         Semester::where('tahun_ajaran_id', '<>', $year)->update(['periode_aktif' => 0]);
-        TahunAjaran::where('tahun_ajaran_id', $year - 3)->update(['periode_aktif' => 0]);
+        // Pastikan tahun ajaran riwayat (5 tahun terakhir) tetap aktif agar rapor terbaru mudah diakses
+        $activeStartYear = max(2022, (int) $year - 4);
+        $activeYears = array_map('strval', range($activeStartYear, (int) $year));
+        TahunAjaran::whereIn('tahun_ajaran_id', $activeYears)->update(['periode_aktif' => 1]);
     }
     private function generateTahunAjaran(int $startYear = 2020, ?int $endYear = null): array
     {

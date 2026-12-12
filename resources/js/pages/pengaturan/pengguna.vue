@@ -185,6 +185,7 @@ const dialogBody = ref({
   userId: null,
   nama: null,
   email: null,
+  emailBelajar: '',
   passwordBawaan: false,
   defaultPassword: null,
   lastLogin: null,
@@ -206,6 +207,7 @@ const detilUser = async (user_id) => {
       dialogBody.value.userId = getData.user.user_id
       dialogBody.value.nama = getData.user.name
       dialogBody.value.email = getData.user.email
+      dialogBody.value.emailBelajar = getData.user.email_belajar || ''
       dialogBody.value.passwordBawaan = getData.user.password_bawaan
       dialogBody.value.defaultPassword = getData.user.default_password
       dialogBody.value.lastLogin = getData.user.login_terakhir
@@ -248,6 +250,36 @@ const form = ref({
   role: null,
   periode_aktif: null,
 })
+const loadingEmailBelajar = ref(false)
+const saveEmailBelajar = async () => {
+  loadingEmailBelajar.value = true
+  try {
+    await $api('/setting/update-user', {
+      method: 'POST',
+      body: {
+        aksi: 'update-email-belajar',
+        user_id: dialogBody.value.userId,
+        email_belajar: dialogBody.value.emailBelajar || null,
+      },
+      onResponse({ response }) {
+        let getData = response._data
+        if (response.ok) {
+          notif.value.color = getData.color
+          notif.value.title = getData.title
+          notif.value.text = getData.text
+          isAlertDialogVisible.value = true
+        } else {
+          notif.value.color = 'error'
+          notif.value.title = 'Gagal!'
+          notif.value.text = getData?.errors?.email_belajar?.[0] || getData?.message || 'Gagal memperbarui email belajar.id.'
+          isAlertDialogVisible.value = true
+        }
+      },
+    })
+  } finally {
+    loadingEmailBelajar.value = false
+  }
+}
 const resetPassword = () => {
   isConfirmDialogVisible.value = true
   form.value = {
@@ -482,6 +514,18 @@ const masukSebagai = async () => {
             <tr>
               <td>Email</td>
               <td>{{ dialogBody.email }}</td>
+            </tr>
+            <tr>
+              <td>Email belajar.id</td>
+              <td>
+                <div class="d-flex align-center gap-2 py-1">
+                  <AppTextField v-model="dialogBody.emailBelajar" density="compact"
+                    placeholder="contoh@guru.smk.belajar.id" hide-details style="min-width: 240px;" />
+                  <VBtn size="small" color="primary" :loading="loadingEmailBelajar" @click="saveEmailBelajar">
+                    Simpan Email
+                  </VBtn>
+                </div>
+              </td>
             </tr>
             <tr>
               <td>Password</td>

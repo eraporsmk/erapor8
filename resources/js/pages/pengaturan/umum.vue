@@ -27,6 +27,16 @@ const form = ref({
   ttd_lebar: undefined,
   ttd_top: undefined,
   ttd_left: undefined,
+  google_oauth_enabled: false,
+  google_client_id: '',
+  google_client_secret: '',
+  google_belajar_only: true,
+})
+const googleClientSecretSet = ref(false)
+const googleRedirectUri = ref('')
+const isPrivateIpHost = computed(() => {
+  const host = window.location.hostname
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(host)
 })
 onMounted(async () => {
   await fetchData();
@@ -75,6 +85,11 @@ const fetchData = async () => {
     form.value.ttd_lebar = getData.ttd_lebar
     form.value.ttd_top = getData.ttd_top
     form.value.ttd_left = getData.ttd_left
+    form.value.google_oauth_enabled = Boolean(getData.google_oauth_enabled)
+    form.value.google_client_id = getData.google_client_id || ''
+    form.value.google_belajar_only = getData.google_belajar_only ?? true
+    googleClientSecretSet.value = Boolean(getData.google_client_secret_set)
+    googleRedirectUri.value = getData.google_redirect_uri || ''
     if (getData.logo_sekolah) {
       logo_sekolah.value = getData.logo_sekolah
     }
@@ -139,6 +154,14 @@ const submitForm = async () => {
   dataForm.append('rombel_4_tahun', JSON.stringify(form.value.rombel_4_tahun))
   dataForm.append('url_dapodik', (form.value.url_dapodik) ? form.value.url_dapodik : '')
   dataForm.append('token_dapodik', (form.value.token_dapodik) ? form.value.token_dapodik : '')
+  dataForm.append('google_oauth_enabled', form.value.google_oauth_enabled ? '1' : '0')
+  dataForm.append('google_belajar_only', form.value.google_belajar_only ? '1' : '0')
+  if (form.value.google_client_id) {
+    dataForm.append('google_client_id', form.value.google_client_id)
+  }
+  if (form.value.google_client_secret) {
+    dataForm.append('google_client_secret', form.value.google_client_secret)
+  }
   await $api('/setting/update', {
     method: 'POST',
     body: dataForm,
@@ -259,6 +282,32 @@ const resetSetting = async (data, perSekolah = false) => {
                 <VCol cols="12" md="6">
                   <AppTextField v-model="form.ttd_left" label="Minus Margin Kiri Scan TTD Kepala Sekolah"
                     placeholder="Minus Margin Kiri Scan TTD Kepala Sekolah" :error-messages="errors.ttd_left" />
+                </VCol>
+                <VCol cols="12">
+                  <VDivider class="my-2" />
+                  <h4 class="text-h6 mt-2 mb-1">Pengaturan Login Google / belajar.id</h4>
+                  <VAlert v-if="isPrivateIpHost" type="warning" variant="tonal" class="mb-3" density="compact">
+                    Anda mengakses melalui IP LAN lokal. Google OAuth hanya menerima domain publik HTTPS atau
+                    <code>localhost</code> sebagai Redirect URI.
+                  </VAlert>
+                </VCol>
+                <VCol cols="12" md="6">
+                  <VSwitch v-model="form.google_oauth_enabled" label="Aktifkan Login dengan belajar.id / Google" />
+                </VCol>
+                <VCol cols="12" md="6">
+                  <VSwitch v-model="form.google_belajar_only" label="Wajibkan domain *.belajar.id saja" />
+                </VCol>
+                <VCol cols="12" md="6">
+                  <AppTextField v-model="form.google_client_id" label="Google Client ID"
+                    placeholder="xxxx.apps.googleusercontent.com" />
+                </VCol>
+                <VCol cols="12" md="6">
+                  <AppTextField v-model="form.google_client_secret" type="password" label="Google Client Secret"
+                    :placeholder="googleClientSecretSet ? 'Sudah tersimpan (kosongkan jika tidak diubah)' : 'Masukkan Client Secret'" />
+                </VCol>
+                <VCol cols="12">
+                  <AppTextField :model-value="googleRedirectUri" label="Authorized Redirect URI (salin ke Google Cloud Console)"
+                    readonly />
                 </VCol>
                 <VCol cols="12" class="d-flex gap-4">
                   <VBtn type="submit">

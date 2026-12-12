@@ -226,7 +226,11 @@
                             class="ttd_kepsek">
                     </div>
                 @else
-                    <div style="height:80px;">&nbsp;</div>
+                    {{-- mPDF mengabaikan height pada <div> di dalam <td> dan nested <table> setelah <div> memicu error Tag\Table; gunakan <br> seperti rapor_lampiran.blade.php --}}
+                    <br>
+                    <br>
+                    <br>
+                    <br>
                 @endif
                 <div style="padding-top:5px;">
                 <strong><u>

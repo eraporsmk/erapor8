@@ -15,6 +15,12 @@ const notif = ref({
   title: '',
   text: '',
 })
+const route = useRoute()
+const router = useRouter()
+const googleOAuthEnabled = ref(false)
+const emailBelajar = ref(null)
+const googleId = ref(null)
+const loadingLink = ref(false)
 const form = ref({
   name: null,
   email: null,
@@ -24,14 +30,37 @@ const form = ref({
 })
 onMounted(async () => {
   await fetchData();
+  if (route.query.oauth_linked) {
+    showNotif.value = true
+    notif.value = {
+      color: 'success',
+      title: 'Berhasil!',
+      text: 'Akun belajar.id berhasil ditautkan.',
+    }
+    router.replace({ query: {} })
+  } else if (route.query.oauth_error) {
+    showNotif.value = true
+    notif.value = {
+      color: 'error',
+      title: 'Gagal!',
+      text: String(route.query.oauth_error),
+    }
+    router.replace({ query: {} })
+  }
 });
 const fetchData = async () => {
   try {
-    const response = await useApi(createUrl('/auth/user'))
+    const [response, semesterRes] = await Promise.all([
+      useApi(createUrl('/auth/user')),
+      useApi(createUrl('/auth/semester')),
+    ])
     let getData = response.data.value
     form.value.name = getData.name
     form.value.email = getData.email
+    emailBelajar.value = getData.email_belajar
+    googleId.value = getData.google_id
     profilePhotoPath.value = getData.profile_photo_path
+    googleOAuthEnabled.value = Boolean(semesterRes.data.value?.googleOAuthEnabled)
   } catch (error) {
     console.error(error);
   } finally {
@@ -95,6 +124,40 @@ const submitForm = async () => {
     }
   })
 }
+const linkGoogleAccount = async () => {
+  loadingLink.value = true
+  try {
+    const res = await $api('/auth/google/link-token', { method: 'POST' })
+    if (res.redirect_url) {
+      window.location.href = res.redirect_url
+    }
+  } catch (error) {
+    showNotif.value = true
+    notif.value = {
+      color: 'error',
+      title: 'Gagal!',
+      text: 'Gagal memulai penautan akun belajar.id.',
+    }
+  } finally {
+    loadingLink.value = false
+  }
+}
+const unlinkGoogleAccount = async () => {
+  loadingLink.value = true
+  try {
+    await $api('/auth/google/unlink', { method: 'DELETE' })
+    emailBelajar.value = null
+    googleId.value = null
+    showNotif.value = true
+    notif.value = {
+      color: 'success',
+      title: 'Berhasil!',
+      text: 'Tautan akun belajar.id telah diputuskan.',
+    }
+  } finally {
+    loadingLink.value = false
+  }
+}
 </script>
 <template>
   <div>
@@ -117,7 +180,7 @@ const submitForm = async () => {
           <VCardText v-else>
             <VForm ref="refVForm" @submit.prevent="onFormSubmit">
               <VRow>
-                <VCol cols="8">
+                <VCol cols="12" md="8">
                   <VRow>
                     <VCol cols="12">
                       <VRow no-gutters>
@@ -174,15 +237,39 @@ const submitForm = async () => {
                     </VCol>
                   </VRow>
                 </VCol>
-                <VCol cols="4" class="text-center">
-                  <VImg :alt="form.name" :src="profilePhotoPath" cover class="mx-auto mb-10" width="250px" />
+                <VCol cols="12" md="4" class="text-center">
+                  <VImg :alt="form.name" :src="profilePhotoPath" cover class="mx-auto mb-4 rounded" width="180"
+                    height="180" />
                   <VFileInput v-model="form.photo" :error-messages="errors.photo" accept="image/*"
                     label="Unggah Foto Profil" />
                 </VCol>
               </VRow>
             </VForm>
           </VCardText>
-          <VCardText></VCardText>
+          <template v-if="!loadingBody && (googleOAuthEnabled || emailBelajar || googleId)">
+            <VDivider />
+            <VCardText class="d-flex align-center justify-space-between flex-wrap gap-4">
+              <div>
+                <div class="text-subtitle-1 font-weight-medium mb-1">Tautan Akun belajar.id</div>
+                <div class="text-body-2" v-if="emailBelajar || googleId">
+                  Tertaut dengan: <strong>{{ emailBelajar || form.email }}</strong>
+                </div>
+                <div class="text-body-2 text-disabled" v-else>
+                  Belum ada akun belajar.id yang ditautkan. Tautkan agar dapat login tanpa kata sandi e-Rapor.
+                </div>
+              </div>
+              <div class="d-flex flex-wrap gap-3">
+                <VBtn v-if="googleOAuthEnabled" color="primary" variant="tonal" :loading="loadingLink"
+                  @click="linkGoogleAccount">
+                  {{ emailBelajar || googleId ? 'Ganti Akun belajar.id' : 'Tautkan Akun belajar.id' }}
+                </VBtn>
+                <VBtn v-if="emailBelajar || googleId" color="error" variant="outlined" :loading="loadingLink"
+                  @click="unlinkGoogleAccount">
+                  Putuskan Tautan
+                </VBtn>
+              </div>
+            </VCardText>
+          </template>
         </VCard>
       </VCol>
     </VRow>

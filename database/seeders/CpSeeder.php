@@ -497,16 +497,6 @@ class CpSeeder extends Seeder
                 'nama' => 'Formatif (SMK PK)',
                 'bobot' => 0,
             ],
-            [
-                'kompetensi_id' => 4,
-                'nama' => 'Sumatif Lingkup Materi',
-                'bobot' => NULL,
-            ],
-            [
-                'kompetensi_id' => 4,
-                'nama' => 'Sumatif Akhir Semester',
-                'bobot' => NULL,
-            ],
         ];
         foreach($data as $d){
             TeknikPenilaian::updateOrCreate(
@@ -520,6 +510,7 @@ class CpSeeder extends Seeder
                 ]
             );
         }
+        TeknikPenilaian::ensureSumatifDefaults();
         $data = (new FastExcel)->import(public_path('templates/kkm.xlsx'), function ($line) {
             Kelompok::updateOrCreate(
                 [
@@ -602,16 +593,21 @@ class CpSeeder extends Seeder
             }
         });
         KompetensiDasar::where('kurikulum', 2022)->forceDelete();
-        $data = (new FastExcel)->import(public_path('templates/ref_cp_2.xlsx'), function ($line) {
-            $mapel = NULL;
+        $nextCpId = (CapaianPembelajaran::max('cp_id') ?? 0) + 1;
+        $data = (new FastExcel)->import(public_path('templates/ref_cp_2.xlsx'), function ($line) use (&$nextCpId) {
             if($line['no'] && $line['mata_pelajaran_id']){
                 $mapel = MataPelajaran::find($line['mata_pelajaran_id']);
                 if($mapel){
-                    CapaianPembelajaran::updateOrCreate(
-                        [
-                            'cp_id' => $line['no']
-                        ],
-                        [
+                    $exists = CapaianPembelajaran::where([
+                        'mata_pelajaran_id' => $line['mata_pelajaran_id'],
+                        'fase' => $line['fase'],
+                        'elemen' => $line['elemen'],
+                        'deskripsi' => $line['deskripsi'],
+                    ])->exists();
+                    if(!$exists){
+                        $cpId = CapaianPembelajaran::where('cp_id', $line['no'])->exists() ? $nextCpId++ : $line['no'];
+                        CapaianPembelajaran::create([
+                            'cp_id' => $cpId,
                             'mata_pelajaran_id' => $line['mata_pelajaran_id'],
                             'fase' => $line['fase'],
                             'elemen' => $line['elemen'],
@@ -620,13 +616,16 @@ class CpSeeder extends Seeder
                             'updated_at' => now(),
                             'last_sync' => now(),
                             'is_dir' => 1,
-                        ]
-                    );
+                        ]);
+                        if($cpId >= $nextCpId){
+                            $nextCpId = $cpId + 1;
+                        }
+                    }
                 } else {
                     $this->info($line['mata_pelajaran_id'] . ' belum tersedia');
                 }
             } else {
-                if(CapaianPembelajaran::where('cp_id', $line['no'])->delete()){
+                if(CapaianPembelajaran::where('cp_id', $line['no'])->where('is_dir', 1)->delete()){
                     $this->error($line['no'] . ' terhapus');
                 }
             }

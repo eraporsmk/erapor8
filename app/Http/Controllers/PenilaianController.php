@@ -187,8 +187,12 @@ class PenilaianController extends Controller
         }
         if(request()->opsi == 'capaian-kompetensi'){
             $text = 'Capaian Kompetensi';
-            foreach(request()->angka as $anggota_rombel_id => $nilai_akhir){
-                if(request()->kompeten[$anggota_rombel_id] || request()->inkompeten[$anggota_rombel_id]){
+            $kompetenInput = request()->kompeten ?? [];
+            $inkompetenInput = request()->inkompeten ?? [];
+            foreach((request()->angka ?? []) as $anggota_rombel_id => $nilai_akhir){
+                $kompeten = $kompetenInput[$anggota_rombel_id] ?? null;
+                $inkompeten = $inkompetenInput[$anggota_rombel_id] ?? null;
+                if($kompeten || $inkompeten){
                     $insert++;
                     DeskripsiMataPelajaran::updateOrCreate(
                         [
@@ -197,8 +201,8 @@ class PenilaianController extends Controller
                             'pembelajaran_id' => request()->pembelajaran_id,
                         ],
                         [
-                            'deskripsi_pengetahuan' => request()->kompeten[$anggota_rombel_id],
-                            'deskripsi_keterampilan' => request()->inkompeten[$anggota_rombel_id],
+                            'deskripsi_pengetahuan' => $kompeten,
+                            'deskripsi_keterampilan' => $inkompeten,
                             'last_sync' => now(),
                         ]
                     );

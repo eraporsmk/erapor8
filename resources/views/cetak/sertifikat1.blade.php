@@ -40,9 +40,9 @@
         <i>with achievement level</i>
         <br>
         <h4 style="padding-bottom:-10px;">
-            <b>{{ $rencana_ukk->nilai_ukk ? keterangan_ukk($rencana_ukk->nilai_ukk->nilai) : '-' }}</b>
+            <b>{{ $rencana_ukk->nilai_ukk ? keterangan_ukk($rencana_ukk->nilai_ukk->nilai, 'ID', $rencana_ukk->semester_id) : '-' }}</b>
         </h4>
-        <h4><strong><i>{{ $rencana_ukk->nilai_ukk ? keterangan_ukk($rencana_ukk->nilai_ukk->nilai, 'EN') : '-' }}</i></strong>
+        <h4><strong><i>{{ $rencana_ukk->nilai_ukk ? keterangan_ukk($rencana_ukk->nilai_ukk->nilai, 'EN', $rencana_ukk->semester_id) : '-' }}</i></strong>
         </h4>
         <br>
         Sertifikat ini berlaku untuk : 3 (tiga) Tahun<br />

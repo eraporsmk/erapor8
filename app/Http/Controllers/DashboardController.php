@@ -223,13 +223,30 @@ class DashboardController extends Controller
         ];
         return $data;
     }
+    private function applyPklPembimbingCountFilter($query): void
+    {
+        $query->whereHas('praktik_kerja_lapangan', function ($query) {
+            $query->where(function ($query) {
+                $query->whereColumn('praktik_kerja_lapangan.guru_id', 'pembelajaran.guru_id')
+                    ->orWhere(function ($query) {
+                        $query->whereNotNull('pembelajaran.guru_pengajar_id')
+                            ->whereColumn('praktik_kerja_lapangan.guru_id', 'pembelajaran.guru_pengajar_id');
+                    });
+            });
+        });
+    }
     private function kondisi(){
       return function($query){
          $query->withCount([
             'anggota_rombel',
-            'pd_pkl',
+            'pd_pkl' => function($query){
+               $this->applyPklPembimbingCountFilter($query);
+            },
             'pd_pkl as pd_pkl_dinilai' => function($query){
-               $query->has('nilai_pkl');
+               $this->applyPklPembimbingCountFilter($query);
+               $query->whereHas('nilai_pkl', function($query){
+                  $query->whereColumn('nilai_pkl.pkl_id', 'pd_pkl.pkl_id');
+               });
             }
           ]);
           $query->orderBy('mata_pelajaran_id');
@@ -309,9 +326,14 @@ class DashboardController extends Controller
                $query->select('guru_id', 'nama', 'gelar_depan', 'gelar_belakang');
             },
          ])->withCount([
-            'pd_pkl',
+            'pd_pkl' => function($query){
+               $this->applyPklPembimbingCountFilter($query);
+            },
             'pd_pkl as pd_pkl_dinilai' => function($query){
-               $query->has('nilai_pkl');
+               $this->applyPklPembimbingCountFilter($query);
+               $query->whereHas('nilai_pkl', function($query){
+                  $query->whereColumn('nilai_pkl.pkl_id', 'pd_pkl.pkl_id');
+               });
             }
           ])->orderBy('mata_pelajaran_id')->get();
          $no = 1;
@@ -369,9 +391,14 @@ class DashboardController extends Controller
                $query->select('guru_id', 'nama', 'gelar_depan', 'gelar_belakang');
             },
          ])->withCount([
-            'pd_pkl',
+            'pd_pkl' => function($query){
+               $this->applyPklPembimbingCountFilter($query);
+            },
             'pd_pkl as pd_pkl_dinilai' => function($query){
-               $query->has('nilai_pkl');
+               $this->applyPklPembimbingCountFilter($query);
+               $query->whereHas('nilai_pkl', function($query){
+                  $query->whereColumn('nilai_pkl.pkl_id', 'pd_pkl.pkl_id');
+               });
             }
           ])->orderBy('mata_pelajaran_id')->get();
          $no = 1;
@@ -485,24 +512,41 @@ class DashboardController extends Controller
                 },
                 ]);
             },
+        ])->withCount([
             'pd_pkl' => function($query){
-                $query->with([
-                'pd' => function($query){
-                    $query->with([
-                        'nilai_akhir_kurmer' => function($query){
-                            $query->where('pembelajaran_id', request()->pembelajaran_id);
-                        },
-                        'deskripsi_mapel' => function($query){
-                            $query->where('pembelajaran_id', request()->pembelajaran_id);
-                        },
-                        'agama',
-                    ]);
-                },
-                ]);
-            }
-        ])->withCount('tema')->find(request()->pembelajaran_id);
+                $this->applyPklPembimbingCountFilter($query);
+            },
+            'pd_pkl as pd_pkl_dinilai' => function($query){
+                $this->applyPklPembimbingCountFilter($query);
+                $query->whereHas('nilai_pkl', function($query){
+                    $query->whereColumn('nilai_pkl.pkl_id', 'pd_pkl.pkl_id');
+                });
+            },
+            'tema',
+        ])->find(request()->pembelajaran_id);
         $data_siswa = [];
         if($pembelajaran->mata_pelajaran_id == 800001000){
+            $guruIds = array_values(array_filter([$pembelajaran->guru_id, $pembelajaran->guru_pengajar_id]));
+            $pembelajaran->load([
+                'pd_pkl' => function($query) use ($guruIds){
+                    $query->whereHas('praktik_kerja_lapangan', function($query) use ($guruIds){
+                        $query->whereIn('guru_id', $guruIds);
+                    });
+                    $query->with([
+                        'pd' => function($query){
+                            $query->with([
+                                'nilai_akhir_kurmer' => function($query){
+                                    $query->where('pembelajaran_id', request()->pembelajaran_id);
+                                },
+                                'deskripsi_mapel' => function($query){
+                                    $query->where('pembelajaran_id', request()->pembelajaran_id);
+                                },
+                                'agama',
+                            ]);
+                        },
+                    ]);
+                }
+            ]);
             foreach($pembelajaran->pd_pkl as $pd){
                 $data_siswa[] = $pd->pd;
             }
@@ -521,7 +565,16 @@ class DashboardController extends Controller
         ]);
     }
     public function generate_nilai(){
-      $pembelajaran = Pembelajaran::with([
+      $pembelajaran = Pembelajaran::find(request()->pembelajaran_id);
+      if(!$pembelajaran){
+         return response()->json([
+            'color' => 'error',
+            'title' => 'Gagal!',
+            'text' => 'Data pembelajaran tidak ditemukan.',
+         ], 404);
+      }
+      $guruIds = array_values(array_filter([$pembelajaran->guru_id, $pembelajaran->guru_pengajar_id]));
+      $pembelajaran->load([
          'rombongan_belajar' => function($query){
             $query->with(['pd' => function($query){
                $query->orderBy('nama');
@@ -546,7 +599,10 @@ class DashboardController extends Controller
                ]);
             }]);
          },
-         'pd_pkl' => function($query){
+         'pd_pkl' => function($query) use ($guruIds){
+            $query->whereHas('praktik_kerja_lapangan', function($query) use ($guruIds){
+               $query->whereIn('guru_id', $guruIds);
+            });
             $query->withWhereHas('anggota_rombel', function($query){
                $query->whereHas('rombongan_belajar', function($query){
                   $query->whereHas('pembelajaran', function($query){
@@ -554,17 +610,36 @@ class DashboardController extends Controller
                   });
                });
             });
-            $query->withWhereHas('nilai_pkl');
+            $query->withWhereHas('nilai_pkl', function($query) use ($guruIds){
+               $query->whereHas('praktik_kerja_lapangan', function($query) use ($guruIds){
+                  $query->whereIn('guru_id', $guruIds);
+               });
+            });
             $query->withSum('absensi_pkl as sakit', 'sakit');
             $query->withSum('absensi_pkl as izin', 'izin');
             $query->withSum('absensi_pkl as alpa', 'alpa');
          }
-      ])->find(request()->pembelajaran_id);
+      ]);
       if($pembelajaran->mata_pelajaran_id == '800001000'){
+         $nilai = [];
+         $desc = [];
+         if($pembelajaran->pd_pkl->isEmpty()){
+            return response()->json([
+               'color' => 'warning',
+               'title' => 'Perhatian!',
+               'text' => 'Nilai PKL belum diinput oleh Pembimbing PKL pada menu Praktik Kerja Lapangan.',
+               'pd' => [],
+               'nilai' => [],
+               'desc' => [],
+            ]);
+         }
          foreach($pembelajaran->pd_pkl as $pd){
             $nilai = [];
             $desc = [];
             foreach($pd->nilai_pkl as $nilai_pkl){
+               if($nilai_pkl->pkl_id !== $pd->pkl_id){
+                  continue;
+               }
                $nilai[] = $nilai_pkl->nilai;
                $desc[] = $nilai_pkl->deskripsi;
             }

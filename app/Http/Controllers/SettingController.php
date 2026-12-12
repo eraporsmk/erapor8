@@ -9,6 +9,8 @@ use App\Services\PasswordBawaan;
 use App\Services\DumpPostgres;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use App\Services\BackupArchiveService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use App\Models\Role;
@@ -74,7 +76,7 @@ class SettingController extends Controller
                 'semester_id' => semester_id(),
                 'semester' => Semester::whereHas('tahun_ajaran', function($query){
                     $query->where('periode_aktif', 1);
-                })->orderBy('semester_id', 'DESC')->get(),
+                })->orderBy('semester_id', 'DESC')->take(4)->get(),
                 'tanggal_rapor' => get_setting('tanggal_rapor', request()->sekolah_id, request()->semester_id),
                 'tanggal_rapor_kelas_akhir' => get_setting('tanggal_rapor_kelas_akhir', request()->sekolah_id, request()->semester_id),
                 'kepala_sekolah' => ($sekolah->kepala_sekolah) ? $sekolah->kepala_sekolah->guru_id : $sekolah->guru_id,
@@ -107,6 +109,11 @@ class SettingController extends Controller
                 'ttd_left' => get_setting('ttd_left', request()->sekolah_id, request()->semester_id),
                 'periode' => substr(request()->semester_id, -1),
                 'sekolah' => $sekolah,
+                'google_oauth_enabled' => filter_var(get_setting('google_oauth_enabled') ?? env('GOOGLE_OAUTH_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+                'google_client_id' => get_setting('google_client_id') ?: config('services.google.client_id'),
+                'google_client_secret_set' => !empty(get_setting('google_client_secret') ?: config('services.google.client_secret')),
+                'google_belajar_only' => get_setting('google_belajar_only') === null ? true : filter_var(get_setting('google_belajar_only'), FILTER_VALIDATE_BOOLEAN),
+                'google_redirect_uri' => url('/auth/google/callback'),
             ];
         }
         return response()->json($data);
@@ -410,6 +417,30 @@ class SettingController extends Controller
                 'value' => request()->jabatan,
             ]
         );
+        if ($request->has('google_oauth_enabled')) {
+            Setting::updateOrCreate(
+                ['key' => 'google_oauth_enabled'],
+                ['value' => filter_var($request->google_oauth_enabled, FILTER_VALIDATE_BOOLEAN) ? '1' : '0']
+            );
+        }
+        if ($request->has('google_belajar_only')) {
+            Setting::updateOrCreate(
+                ['key' => 'google_belajar_only'],
+                ['value' => filter_var($request->google_belajar_only, FILTER_VALIDATE_BOOLEAN) ? '1' : '0']
+            );
+        }
+        if ($request->filled('google_client_id')) {
+            Setting::updateOrCreate(
+                ['key' => 'google_client_id'],
+                ['value' => trim($request->google_client_id)]
+            );
+        }
+        if ($request->filled('google_client_secret')) {
+            Setting::updateOrCreate(
+                ['key' => 'google_client_secret'],
+                ['value' => \Illuminate\Support\Facades\Crypt::encryptString(trim($request->google_client_secret))]
+            );
+        }
         $data = [
             'color' => 'success',
             'title' => 'Berhasil!',
@@ -577,12 +608,32 @@ class SettingController extends Controller
             $update = $user->removeRole(request()->role, request()->periode_aktif);
         }
         if(request()->aksi == 'reset-password'){
+            $this->ensureDefaultPasswordColumnIfAvailable();
             $text_success = 'Password pengguna berhasil direset';
             $text_failed = 'Password pengguna gagal direset.';
             if(!$user->default_password){
                 $user->default_password = strtolower(Str::random(8));
             }
             $user->password = bcrypt($user->default_password);
+            $user->is_default_password = true;
+            $update = $user->save();
+        }
+        if(request()->aksi == 'update-email-belajar'){
+            request()->validate([
+                'email_belajar' => [
+                    'nullable',
+                    'email',
+                ],
+            ], [
+                'email_belajar.email' => 'Format email belajar.id tidak valid.',
+            ]);
+            $text_success = 'Email belajar.id pengguna berhasil diperbarui';
+            $text_failed = 'Email belajar.id pengguna gagal diperbarui.';
+            $emailBelajar = request()->email_belajar ? strtolower(trim(request()->email_belajar)) : null;
+            if ($user->email_belajar !== $emailBelajar) {
+                $user->google_id = null;
+            }
+            $user->email_belajar = $emailBelajar;
             $update = $user->save();
         }
         if($update){
@@ -620,6 +671,7 @@ class SettingController extends Controller
         return response()->json($data);
     }
     private function generate_ptk(){
+        $this->ensureDefaultPasswordColumnIfAvailable();
         $insert = 0;
         $data = Ptk::where(function($query){
             $query->whereDoesntHave('ptk_keluar', function($query){
@@ -667,6 +719,7 @@ class SettingController extends Controller
 						'password_dapo'	=> md5($new_password),
 						'guru_id'	=> $d->guru_id,
 						'default_password' => $new_password,
+						'is_default_password' => true,
                     ]);
                 }
                 $user->removeRoles($all_role, request()->periode_aktif);
@@ -708,8 +761,7 @@ class SettingController extends Controller
                 } else {
                     $user->removeRole($p5Role, request()->periode_aktif);
                 }
-                $find_mapel_pkl = Pembelajaran::where('guru_id', $d->guru_id)->where('semester_id', request()->semester_id)->where('mata_pelajaran_id', 800001000)->first();
-                if($find_mapel_pkl){
+                if($this->hasMapelPkl($d->guru_id, request()->semester_id)){
                     if(!$user->hasRole($pembimbingRole, request()->periode_aktif)){
                         $user->addRole($pembimbingRole, request()->periode_aktif);
                     }
@@ -741,7 +793,24 @@ class SettingController extends Controller
         }
         return $data;
     }
+    private function hasMapelPkl($guruId, $semesterId): bool
+    {
+        return Pembelajaran::where('semester_id', $semesterId)
+            ->where('mata_pelajaran_id', 800001000)
+            ->where(function($query) use ($guruId){
+                $query->where('guru_id', $guruId)
+                    ->orWhere('guru_pengajar_id', $guruId);
+            })
+            ->exists();
+    }
+    private function ensureDefaultPasswordColumnIfAvailable(): void
+    {
+        if (method_exists(User::class, 'ensureDefaultPasswordColumn')) {
+            User::ensureDefaultPasswordColumn();
+        }
+    }
     private function generate_pd(){
+        $this->ensureDefaultPasswordColumnIfAvailable();
         $insert = 0;
         $role = Role::where('name', 'siswa')->first();
         $adminRole = Role::where('name', 'admin')->first();
@@ -767,6 +836,7 @@ class SettingController extends Controller
 						'password_dapo'	=> md5($new_password),
 						'peserta_didik_id'	=> $d->peserta_didik_id,
 						'default_password' => $new_password,
+						'is_default_password' => true,
                     ]);
                 } elseif(!$user->email){
                     $user_email = $this->check_email($d, 'peserta_didik_id');
@@ -921,7 +991,7 @@ class SettingController extends Controller
             ]);
         }
     }
-    public function upload_restore(){
+    public function upload_restore(BackupArchiveService $backupArchiveService){
         request()->validate(
             [
                 'zip_file' => 'required|mimes:zip',
@@ -931,6 +1001,12 @@ class SettingController extends Controller
                 'zip_file.mimes' => 'Berkas Database harus berekstensi .ZIP',
             ]
         );
+        $validation = $backupArchiveService->validateZip(request()->zip_file->getRealPath());
+        if (!$validation['valid']) {
+            throw ValidationException::withMessages([
+                'zip_file' => [$validation['message']],
+            ]);
+        }
         $file = request()->zip_file->store($this->folder, 'local');
     }
     public function proses_restore($file){

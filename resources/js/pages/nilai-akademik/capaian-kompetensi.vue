@@ -112,23 +112,7 @@ const changeRombel = async (val) => {
   }
 }
 const lcfirst = (string) => {
-  return string.charAt(0).toLowerCase() + string.slice(1);
-}
-const convertUTF7toUTF8 = (string) => {
-  var b64Token = /\+([a-z\d\/+]*\-?)/gi,
-    hex, len, replace, i;
-
-  return string.replace(b64Token, function (match, grp) {
-    hex = Buffer(grp, 'base64');
-    len = hex.length >> 1 << 1;
-    replace = '';
-    i = 1;
-
-    for (i; i < len; i = i + 2) {
-      replace += String.fromCharCode(hex.readUInt16BE(i - 1));
-    }
-    return replace;
-  });
+  return string ? string.charAt(0).toLowerCase() + string.slice(1) : '';
 }
 const changeMapel = async (val) => {
   arrayData.value.siswa = []
@@ -158,7 +142,7 @@ const changeMapel = async (val) => {
             var tempTpInKompeten = []
             if (siswa.anggota_rombel.tp_kompeten.length) {
               siswa.anggota_rombel.tp_kompeten.forEach((tp_kompeten) => {
-                tempTpKompeten.push(convertUTF7toUTF8(lcfirst(tp_kompeten.tp.deskripsi)))
+                tempTpKompeten.push(lcfirst(tp_kompeten.tp.deskripsi))
               })
               nilai.value.kompeten[siswa.anggota_rombel.anggota_rombel_id] = 'Menunjukkan penguasaan yang baik dalam ' + tempTpKompeten.join(', ')
             } else {
@@ -166,7 +150,7 @@ const changeMapel = async (val) => {
             }
             if (siswa.anggota_rombel.tp_inkompeten.length) {
               siswa.anggota_rombel.tp_inkompeten.forEach((tp_inkompeten) => {
-                tempTpInKompeten.push(convertUTF7toUTF8(lcfirst(tp_inkompeten.tp.deskripsi)))
+                tempTpInKompeten.push(lcfirst(tp_inkompeten.tp.deskripsi))
               })
               nilai.value.inkompeten[siswa.anggota_rombel.anggota_rombel_id] = 'Perlu ditingkatkan dalam ' + tempTpInKompeten.join(', ')
             } else {
@@ -190,20 +174,31 @@ const notif = ref({
 const onSubmit = async () => {
   confirmed.value = true
   const mergedForm = { ...defaultForm, ...form.value, ...nilai.value };
-  await $api("/penilaian/simpan", {
-    method: "POST",
-    body: mergedForm,
-    onResponse({ response }) {
-      let getData = response._data;
-      confirmed.value = false;
-      if (getData.errors) {
-        errors.value = getData.errors;
-      } else {
-        isNotifVisible.value = true;
-        notif.value = getData;
-      }
-    },
-  });
+  try {
+    await $api("/penilaian/simpan", {
+      method: "POST",
+      body: mergedForm,
+      onResponse({ response }) {
+        let getData = response._data;
+        confirmed.value = false;
+        if (!response.ok && !getData?.errors) {
+          isNotifVisible.value = true;
+          notif.value = {
+            color: 'error',
+            title: 'Gagal!',
+            text: getData?.message || 'Terjadi kesalahan saat menyimpan data.',
+          };
+        } else if (getData?.errors) {
+          errors.value = getData.errors;
+        } else {
+          isNotifVisible.value = true;
+          notif.value = getData;
+        }
+      },
+    });
+  } catch (error) {
+    confirmed.value = false;
+  }
 }
 const resetForm = ref(false)
 const formReset = () => {

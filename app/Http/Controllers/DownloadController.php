@@ -17,6 +17,9 @@ use App\Exports\TemplateSumatifLingkupMateri;
 use App\Exports\TemplateSumatifAkhirSemester;
 use App\Exports\TemplateNilaiAkhir;
 use App\Exports\LeggerNilaiKurmerExport;
+use App\Exports\LeggerNilaiBulkExport;
+use App\Exports\LeggerAkhirExport;
+use App\Exports\LeggerAkhirBulkExport;
 use Maatwebsite\Excel\Facades\Excel;
 use Rap2hpoutre\FastExcel\FastExcel;
 use Hash;
@@ -188,27 +191,61 @@ class DownloadController extends Controller
 			'semester_id' => request()->route('semester_id'),
 		])->download($nama_file);
     }
-	public function pengguna($data, $sekolah_id, $semester_id){
+	public function unduh_leger_nilai_bulk_semua($sekolah_id, $semester_id){
 		$semester = Semester::find($semester_id);
-		$users = User::where(function($query) use ($semester, $sekolah_id, $data){
-			if($data == 'ptk'){
-				$query->whereHasRole(['guru', 'tu'], $semester->nama);
-			} else {
-				$query->whereHasRole(['siswa'], $semester->nama);
-			}
-            $query->where('sekolah_id', $sekolah_id);
-        })->orderBy('name')->get();
+		$nama_file = 'Leger-Nilai-Semua-Kelas-' . clean($semester->nama) . '.xlsx';
+		return Excel::download(new LeggerNilaiBulkExport($sekolah_id, $semester_id), $nama_file);
+	}
+	public function unduh_leger_nilai_akhir($rombongan_belajar_id, $sekolah_id, $semester_id){
+		$rombongan_belajar = RombonganBelajar::findOrFail($rombongan_belajar_id);
+		$nama_file = clean('Leger Nilai Akhir Kelas 10-12 ' . $rombongan_belajar->nama) . '.xlsx';
+		return Excel::download(new LeggerAkhirExport($rombongan_belajar_id, $sekolah_id, $semester_id), $nama_file);
+	}
+	public function unduh_leger_nilai_akhir_bulk($sekolah_id, $semester_id){
+		$semester = Semester::find($semester_id);
+		$nama_file = 'Leger-Nilai-Akhir-Semua-Kelas-12-' . clean($semester->nama) . '.xlsx';
+		return Excel::download(new LeggerAkhirBulkExport($sekolah_id, $semester_id), $nama_file);
+	}
+	public function pengguna($data, $sekolah_id, $semester_id){
+		abort_unless(in_array($data, ['ptk', 'pd'], true), 404);
+		$semester = Semester::find($semester_id);
+		abort_if(!$semester, 404);
+
+		User::ensureDefaultPasswordColumn();
+		@set_time_limit(0);
+
+		$users = User::select('user_id', 'name', 'email', 'password', 'default_password', 'is_default_password')
+			->where(function($query) use ($semester, $sekolah_id, $data){
+				if($data == 'ptk'){
+					$query->whereHasRole(['guru', 'tu'], $semester->nama);
+				} else {
+					$query->whereHasRole(['siswa'], $semester->nama);
+				}
+				$query->where('sekolah_id', $sekolah_id);
+			})
+			->orderBy('name')
+			->get();
+
 		$output = [];
 		foreach($users as $user){
-			$result = [];
-			$password = NULL;
-			if (Hash::check($user->default_password, $user->password)) {
-    			$password = $user->default_password;
+			$password = null;
+			if ($user->is_default_password === true) {
+				$password = $user->default_password;
+			} elseif ($user->is_default_password === null) {
+				$isDefault = !empty($user->default_password)
+					&& !empty($user->password)
+					&& Hash::check($user->default_password, $user->password);
+				if ($isDefault) {
+					$password = $user->default_password;
+				}
+				User::where('user_id', $user->user_id)->update(['is_default_password' => $isDefault]);
 			}
-			$result['nama'] = $user->name;
-			$result['email'] = $user->email;
-			$result['password'] = $password;
-			$output[] = $result;
+
+			$output[] = [
+				'nama' => $user->name,
+				'email' => $user->email,
+				'password' => $password,
+			];
 		}
 		return (new FastExcel($output))->download('pengguna-'.$data.'.xlsx');
 	}

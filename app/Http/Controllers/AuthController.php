@@ -24,13 +24,20 @@ class AuthController extends Controller
 {
     public function semester(){
         $data = [
-            'semester' => Semester::whereHas('tahun_ajaran', function($query){
-                $query->where('periode_aktif', 1);
+            'semester' => Semester::where(function ($query) {
+                $query->whereHas('tahun_ajaran', function ($q) {
+                    $q->where('periode_aktif', 1);
+                })->orWhereExists(function ($q) {
+                    $q->select(DB::raw(1))
+                      ->from('rombongan_belajar')
+                      ->whereColumn('rombongan_belajar.semester_id', 'ref.semester.semester_id');
+                });
             })->orderBy('semester_id', 'DESC')->get(),
             'semester_id' => Semester::where('periode_aktif', 1)->first()?->semester_id,
             'allowRegister' => config('app.registration'),
             'sekolah' => Sekolah::count(),
             'bg_login' => get_setting('bg_login'),
+            'googleOAuthEnabled' => SocialAuthController::isEnabled(),
         ];
         return response()->json($data);
     }
@@ -389,7 +396,9 @@ class AuthController extends Controller
             $user->name = request()->name;
             $user->email = request()->email;
             if(request()->password){
+                User::ensureDefaultPasswordColumn();
                 $user->password = bcrypt(request()->password);
+                $user->is_default_password = false;
             }
             if(request()->photo){
                 $photo = request()->photo->store('profile-photos', 'public');
@@ -594,7 +603,11 @@ class AuthController extends Controller
                     'error' => TRUE,
                 ];
             } else {
-                $user = User::where('email', request()->email)->update(['password' => Hash::make(request()->password)]);
+                User::ensureDefaultPasswordColumn();
+                $user = User::where('email', request()->email)->update([
+                    'password' => Hash::make(request()->password),
+                    'is_default_password' => false,
+                ]);
                 DB::table('password_resets')->where(['email'=> request()->email])->delete();
                 $data = [
                     'color' => 'success',
