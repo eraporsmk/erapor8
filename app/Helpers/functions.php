@@ -317,70 +317,52 @@ function filter_agama_siswa($pembelajaran_id, $rombongan_belajar_id){
     }
     return $agama_id ?: NULL;
 }
-function keterangan_ukk($n, $lang = 'ID')
+/**
+ * Mengonversi nilai angka UKK menjadi predikat kompetensi sesuai aturan semester.
+ */
+function keterangan_ukk($n, $lang = 'ID', $semester_id = null)
 {
-    if ($lang == 'ID') {
-        if (!$n) {
-            $predikat 	= '';
-        /*} elseif ($n >= 90) {
-            $predikat 	= 'Sangat Kompeten';
-        } elseif ($n >= 75 && $n <= 89) {
-            $predikat 	= 'Kompeten';
-        } elseif ($n >= 70 && $n <= 74) {
-            $predikat 	= 'Cukup Kompeten';
-        } elseif ($n < 70) {
-            $predikat 	= 'Belum Kompeten';
-        }*/
-        /*
-        0-69 = Belum Kompeten
-        70-100 = Kompeten
-        */
-        } elseif($n >= 70){
-            $predikat 	= 'Kompeten';
+    if ($n === null || $n === '') {
+        return '';
+    }
+
+    $nilai = (float) $n;
+    $semester = (int) ($semester_id ?? semester_id());
+
+    if ($semester >= 20252) {
+        $key = $nilai >= 80 ? 'kompeten' : 'belum_kompeten';
+    } elseif ($semester >= 20251) {
+        if ($nilai < 61) {
+            $key = 'belum_kompeten';
+        } elseif ($nilai < 75) {
+            $key = 'cukup_kompeten';
+        } elseif ($nilai < 90) {
+            $key = 'kompeten';
         } else {
-            $predikat 	= 'Belum Kompeten';
-        }
-        if(semester_id() >= 20251){
-            if($n < 61){
-                $predikat 	= 'Belum Kompeten';
-            } elseif($n < 75){
-                $predikat 	= 'Cukup Kompeten';
-            } elseif($n < 90){
-                $predikat 	= 'Kompeten';
-            } else {
-                $predikat 	= 'Sangat Kompeten';
-            }
+            $key = 'sangat_kompeten';
         }
     } else {
-        if (!$n) {
-            $predikat 	= '';
-        /*} elseif ($n >= 90) {
-            $predikat 	= 'Highly Competent';
-        } elseif ($n >= 75 && $n <= 89) {
-            $predikat 	= 'Competent';
-        } elseif ($n >= 70 && $n <= 74) {
-            $predikat 	= 'Partly Competent';
-        } elseif ($n < 70) {
-            $predikat 	= 'Not Yet Competent';
-        }*/
-        } elseif($n >= 70){
-            $predikat 	= 'Competent';
-        } else {
-            $predikat 	= 'Not Yet Competent';
-        }
-        if (semester_id() >= 20251) {
-            if ($n < 61) {
-                $predikat = 'Not Yet Competent';
-            } elseif ($n < 75) { // Meng-cover semua dari 61 sampai sebelum 75
-                $predikat = 'Fairly Competent'; 
-            } elseif ($n < 90) { // Meng-cover semua dari 75 sampai sebelum 90
-                $predikat = 'Competent';
-            } else {
-                $predikat = 'Highly Competent';
-            }
-        }
+        $key = $nilai >= 70 ? 'kompeten' : 'belum_kompeten';
     }
-    return $predikat;
+
+    $labels = [
+        'ID' => [
+            'belum_kompeten' => 'Belum Kompeten',
+            'cukup_kompeten' => 'Cukup Kompeten',
+            'kompeten' => 'Kompeten',
+            'sangat_kompeten' => 'Sangat Kompeten',
+        ],
+        'EN' => [
+            'belum_kompeten' => 'Not Yet Competent',
+            'cukup_kompeten' => 'Fairly Competent',
+            'kompeten' => 'Competent',
+            'sangat_kompeten' => 'Highly Competent',
+        ],
+    ];
+
+    $locale = $lang === 'ID' ? 'ID' : 'EN';
+
+    return $labels[$locale][$key] ?? '';
 }
 function get_current_git_commit( $branch='main' ) {
   // Folder .git di server dimiliki root (deploy via git pull root) → tak terbaca oleh PHP-FPM. Dulu = error 500

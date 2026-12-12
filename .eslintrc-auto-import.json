@@ -371,6 +371,7 @@
     "dataKompetensi": true,
     "bentukPenilaian": true,
     "dataCapaian": true,
-    "buatZipPdf": true
+    "buatZipPdf": true,
+    "getKesimpulanUkk": true
   }
 }

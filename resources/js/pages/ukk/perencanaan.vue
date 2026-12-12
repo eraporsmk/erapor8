@@ -1,5 +1,6 @@
 <script setup>
 import { Indonesian } from "flatpickr/dist/l10n/id.js";
+import { getKesimpulanUkk } from '@/utils/ukk';
 const dateConfig = ref({
   locale: Indonesian,
   altFormat: "j F Y",
@@ -329,27 +330,7 @@ const changePaket = async (val) => {
     })
   }
 }
-const kesimpulanUkk = (item) => {
-  var predikat = ''
-  if (item.nilai_ukk && item.nilai_ukk.nilai) {
-    var nilai = item.nilai_ukk.nilai
-    /*if (nilai >= 90) {
-        predikat = 'Sangat Kompeten';
-    } else if (nilai >= 75 && nilai <= 89) {
-        predikat = 'Kompeten';
-    } else if (nilai >= 70 && nilai <= 74) {
-        predikat = 'Cukup Kompeten';
-    } else if (nilai < 70) {
-        predikat = 'Belum Kompeten';
-    }*/
-    if (nilai >= 70) {
-      predikat = 'Kompeten';
-    } else {
-      predikat = 'Belum Kompeten';
-    }
-  }
-  return predikat;
-}
+const kesimpulanUkk = (item) => getKesimpulanUkk(item.nilai_ukk?.nilai, $semester.semester_id)
 const generateLink = (item) => {
   var link_cetak = null
   if (item.nilai_ukk.nilai) {

@@ -1,0 +1,1 @@
+function u(n,t){if(n==null||n==="")return"";const e=Number(n);if(Number.isNaN(e))return"";const r=Number(t)||0;return r>=20252?e>=80?"Kompeten":"Belum Kompeten":r>=20251?e<61?"Belum Kompeten":e<75?"Cukup Kompeten":e<90?"Kompeten":"Sangat Kompeten":e>=70?"Kompeten":"Belum Kompeten"}export{u as g};
