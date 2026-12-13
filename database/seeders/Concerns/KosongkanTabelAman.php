@@ -18,6 +18,17 @@ use RuntimeException;
  */
 trait KosongkanTabelAman
 {
+    /** Hentikan seeder bila database sudah berisi data sekolah (seeder hanya untuk instalasi baru). */
+    protected function pastikanInstalasiBaru(): void
+    {
+        if (Schema::hasTable('sekolah') && DB::table('sekolah')->exists()) {
+            throw new RuntimeException(
+                'Database sudah berisi data sekolah, `php artisan db:seed` DIBATALKAN supaya data tidak terhapus. '
+                . 'db:seed hanya untuk instalasi baru (php artisan app:install). Untuk update gunakan: php artisan app:update'
+            );
+        }
+    }
+
     protected function kosongkanTabel(string $tabel): void
     {
         if (Schema::hasTable('sekolah') && DB::table('sekolah')->exists()) {

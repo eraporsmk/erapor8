@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use App\Models\Setting;
 use App\Models\Semester;
 use App\Models\Role;
@@ -12,38 +13,54 @@ use App\Models\User;
 use App\Models\Team;
 use App\Models\Permission;
 use App\Models\Kelompok;
+use App\Services\BackupDatabase;
 use RuntimeException;
 use Throwable;
 use File;
 
 /**
- * Memperbaharui e-Rapor SMK setelah `git pull`, dengan pengaman data:
+ * Memperbaharui e-Rapor SMK setelah `git pull`, berlapis pengaman supaya database TIDAK PERNAH kosong karena update:
  *
- * 1. Semua perubahan database (semester, peran, migrasi, data referensi) berjalan dalam SATU transaksi PostgreSQL.
- *    Gagal di langkah mana pun → semua perubahan dibatalkan (rollback): database kembali seperti sebelum update.
- * 2. Jumlah baris setiap tabel dihitung sebelum & sesudah. Update tidak pernah mengurangi data, jadi bila ada tabel
- *    yang berkurang, update dianggap gagal dan di-rollback. Contoh nyata: v8.0.5 resmi menjalankan PekerjaanSeeder
- *    yang berisi TRUNCATE ... CASCADE → peserta_didik, users, anggota_rombel & nilai ikut kosong TANPA error.
- * 3. Selama update aplikasi dalam mode pemeliharaan (tidak ada input nilai di tengah proses).
- * 4. --uji: jalankan seluruh update lalu SELALU rollback, untuk mencoba update baru tanpa risiko.
+ * 1. Pemeriksaan awal: koneksi database, e-Rapor sudah terpasang, folder storage bisa ditulis.
+ * 2. BACKUP database otomatis (pg_dump, atau backup PHP bila pg_dump tidak tersedia) — Windows & Linux. Backup gagal
+ *    → update dihentikan sebelum database disentuh. Lewati backup hanya dengan --db-lewat.
+ * 3. Semua perubahan database (semester, peran, migrasi, data referensi) dalam SATU transaksi PostgreSQL. Gagal di
+ *    langkah mana pun → semua dibatalkan (rollback), database kembali seperti sebelum update.
+ * 4. Jumlah baris setiap tabel dihitung sebelum & sesudah. Update tidak pernah mengurangi data: bila ada tabel yang
+ *    berkurang, update dianggap gagal dan di-rollback. Contoh nyata: v8.0.5 resmi menjalankan PekerjaanSeeder berisi
+ *    TRUNCATE ... CASCADE → peserta_didik, users, anggota_rombel & nilai ikut kosong TANPA error.
+ * 5. Selama update aplikasi dalam mode pemeliharaan (tidak ada input nilai di tengah proses).
+ *
+ * --uji      : jalankan seluruh update lalu SELALU rollback (tanpa backup, tidak ada yang tersimpan).
+ * --db-lewat : update tanpa backup (tetap dilindungi transaksi & rollback).
  *
  * Riwayat setiap update dicatat di storage/logs/update.log.
  */
 class Update extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
-    protected $signature = 'app:update {--uji : Coba seluruh update lalu batalkan semua perubahan database (tanpa risiko)}';
+    protected $signature = 'app:update
+        {--uji : Coba update TANPA menyimpan: semua langkah dijalankan lalu dibatalkan (database tidak berubah)}
+        {--db-lewat : Update TANPA backup database (tidak disarankan; tetap dilindungi rollback)}';
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Memperbaharui aplikasi e-Rapor SMK dengan aman (transaksi + rollback otomatis)';
+    protected $description = 'Update e-Rapor dengan aman: backup database otomatis, rollback bila gagal. Opsi: --uji (coba tanpa menyimpan), --db-lewat (tanpa backup)';
+
+    protected $help = <<<'TXT'
+Urutan update:
+  1. Pemeriksaan awal (koneksi database, folder storage)
+  2. Backup database otomatis  -> storage/app/private/<nama-aplikasi>/*.zip
+                                  (tampil juga di Pengaturan > Backup/Restore)
+  3-5. Perubahan database dalam satu transaksi; bila ada error atau ada data
+       yang berkurang, SEMUA dibatalkan (database kembali seperti semula)
+  6. Bersihkan cache & buka kembali aplikasi
+
+Contoh:
+  php artisan app:update             Update biasa (backup dulu, disarankan)
+  php artisan app:update --uji       Coba dulu tanpa menyimpan apa pun
+  php artisan app:update --db-lewat  Update tanpa backup (mis. disk penuh)
+
+Instalasi baru (database masih kosong): php artisan app:install
+Riwayat update: storage/logs/update.log
+TXT;
 
     /** Tabel yang isinya wajar berkurang karena bukan data sekolah (antrean, cache, sesi, token sementara). */
     private const TABEL_SEMENTARA = [
@@ -52,32 +69,64 @@ class Update extends Command
     ];
 
     /** Tabel yang jumlahnya ditampilkan di layar sebagai ringkasan. */
-    private const TABEL_RINGKASAN = ['users', 'peserta_didik', 'guru', 'anggota_rombel'];
+    private const TABEL_RINGKASAN = [
+        'users' => 'Pengguna',
+        'peserta_didik' => 'Peserta didik',
+        'guru' => 'Guru',
+        'anggota_rombel' => 'Anggota rombel',
+    ];
+
+    private const JUMLAH_LANGKAH = 6;
 
     /** Langkah yang sedang berjalan, untuk pesan gagal. */
-    private string $langkah = 'Persiapan';
+    private string $langkah = 'Pemeriksaan awal';
 
-    /**
-     * Execute the console command.
-     */
+    /** Hasil backup (null = tidak ada backup). */
+    private ?array $backup = null;
+
     public function handle()
     {
+        $mulai = microtime(true);
         $uji = (bool) $this->option('uji');
-        $versi = trim(File::get(base_path('app_version.txt')));
-        $versiDb = trim(File::get(base_path('db_version.txt')));
-        $versiLama = $this->versiTerpasang();
+        $tanpaBackup = (bool) $this->option('db-lewat');
 
-        if ($uji) {
-            $this->warn('MODE UJI: seluruh update dijalankan lalu SEMUA perubahan database DIBATALKAN. Tidak ada yang tersimpan.');
-        } else {
+        // ---- 1. Pemeriksaan awal (belum ada yang diubah) ----
+        $this->langkah('1', 'Pemeriksaan awal');
+        try {
+            $info = $this->periksaAwal();
+        } catch (Throwable $e) {
+            $this->kotakGagal('UPDATE TIDAK DIJALANKAN', [
+                'Masalah : ' . $this->ringkas($e->getMessage()),
+                'Status  : Database BELUM diubah sama sekali.',
+            ]);
+            $this->catatRiwayat('DIBATALKAN', null, '?', 'Pemeriksaan awal: ' . $this->ringkas($e->getMessage()));
+            return self::FAILURE;
+        }
+        $this->kotakJudul($info, $uji, $tanpaBackup);
+
+        if (!$uji) {
             $this->aplikasi('down');
         }
 
+        // ---- 2. Backup ----
+        $this->langkah('2', 'Backup database');
+        if ($uji) {
+            $this->line('      Dilewati: mode uji tidak menyimpan perubahan apa pun.');
+        } elseif ($tanpaBackup) {
+            $this->warn('      DILEWATI atas permintaan (--db-lewat). Update tetap dilindungi rollback, tetapi tidak ada');
+            $this->warn('      cadangan bila terjadi masalah di luar database. Sebaiknya backup manual lebih dulu.');
+        } elseif (!$this->jalankanBackup($info)) {
+            $this->aplikasi('up');
+            $this->catatRiwayat('DIBATALKAN', $info['versi_lama'], $info['versi'], 'Backup gagal, database tidak diubah');
+            return self::FAILURE;
+        }
+
+        // ---- 3-5. Perubahan database dalam satu transaksi ----
         try {
-            $jumlahTabel = $this->perbaruiDatabase($versi, $versiDb, $uji);
+            [$sebelum, $sesudah] = $this->perbaruiDatabase($info['versi'], $info['versi_db'], $uji);
         } catch (Throwable $e) {
             $this->tampilkanGagal($e, $uji);
-            $this->catatRiwayat('GAGAL', $versiLama, $versi, $this->langkah . ': ' . $this->ringkas($e->getMessage()));
+            $this->catatRiwayat('GAGAL', $info['versi_lama'], $info['versi'], $this->langkah . ': ' . $this->ringkas($e->getMessage()));
             Log::error('app:update gagal, database di-rollback', [
                 'langkah' => $this->langkah,
                 'error' => $e->getMessage(),
@@ -90,51 +139,135 @@ class Update extends Command
         }
 
         if ($uji) {
-            $this->catatRiwayat('UJI AMAN', $versiLama, $versi, $jumlahTabel . ' tabel diperiksa');
-            $this->newLine();
-            $this->info('UJI SELESAI: update ini AMAN dijalankan (tidak ada error, tidak ada data berkurang).');
-            $this->info('Semua perubahan database sudah dibatalkan. Jalankan `php artisan app:update` untuk update sungguhan.');
+            $this->catatRiwayat('UJI AMAN', $info['versi_lama'], $info['versi'], count($sebelum) . ' tabel diperiksa');
+            $this->kotakSelesai('UJI SELESAI: UPDATE INI AMAN DIJALANKAN', $info, $sebelum, $sesudah, $mulai, [
+                'Tidak ada error dan tidak ada data yang berkurang.',
+                'Semua perubahan database sudah DIBATALKAN (tidak ada yang tersimpan).',
+                'Lanjutkan dengan: php artisan app:update',
+            ]);
             return self::SUCCESS;
         }
 
-        // Database sudah tersimpan. Langkah berikut tidak menyentuh data; bila gagal cukup diberi peringatan.
+        // ---- 6. Database sudah tersimpan; langkah berikut tidak menyentuh data (gagal = peringatan saja) ----
+        $this->langkah('6', 'Bersihkan cache & buka aplikasi');
         foreach (['cache:clear', 'view:clear', 'config:cache', 'route:cache'] as $perintah) {
             $this->cobaJalankan($perintah);
         }
         $this->perbaikiLinkStorage();
         $this->aplikasi('up');
 
-        $this->catatRiwayat('BERHASIL', $versiLama, $versi, $jumlahTabel . ' tabel diperiksa, tidak ada data berkurang');
-        $this->info('Berhasil memperbaharui aplikasi e-Rapor SMK ke versi ' . $versi);
+        $this->catatRiwayat('BERHASIL', $info['versi_lama'], $info['versi'], count($sebelum) . ' tabel diperiksa, tidak ada data berkurang'
+            . ($this->backup ? ' | backup: ' . basename($this->backup['berkas']) : ' | tanpa backup'));
+        $this->kotakSelesai('UPDATE BERHASIL', $info, $sebelum, $sesudah, $mulai, [
+            'Buka e-Rapor di browser lalu tekan Ctrl + F5.',
+        ]);
         return self::SUCCESS;
     }
 
+    /** Pemeriksaan sebelum apa pun diubah. Melempar galat berisi langkah perbaikan. */
+    private function periksaAwal(): array
+    {
+        // Folder ini tidak ikut di git (mis. storage/logs), jadi pada hasil clone baru belum ada.
+        foreach (['logs', 'framework/cache/data', 'framework/sessions', 'framework/views', 'app/public'] as $folder) {
+            @File::ensureDirectoryExists(storage_path($folder), 0775);
+        }
+        foreach (['app_version.txt', 'db_version.txt'] as $berkas) {
+            if (!File::exists(base_path($berkas))) {
+                throw new RuntimeException("Berkas {$berkas} tidak ditemukan. Pastikan `git pull` selesai tanpa error.");
+            }
+        }
+        try {
+            DB::connection()->getPdo();
+            $namaDb = DB::connection()->getDatabaseName();
+            $ukuran = (int) DB::selectOne('select pg_database_size(current_database()) as n')->n;
+        } catch (Throwable $e) {
+            throw new RuntimeException('Tidak bisa terhubung ke database. Periksa DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME,'
+                . ' DB_PASSWORD di file .env dan pastikan PostgreSQL berjalan. Detail: ' . $this->ringkas($e->getMessage()));
+        }
+        if (!Schema::hasTable('migrations') || !Schema::hasTable('settings') || !Schema::hasTable('semester')) {
+            throw new RuntimeException('Database "' . $namaDb . '" belum terpasang (instalasi baru). '
+                . 'Untuk memasang e-Rapor pertama kali jalankan: php artisan app:install');
+        }
+        if (!is_writable(storage_path()) || !is_writable(storage_path('logs'))) {
+            throw new RuntimeException('Folder storage tidak bisa ditulis (' . storage_path() . '). '
+                . (PHP_OS_FAMILY === 'Windows'
+                    ? 'Jalankan Command Prompt dengan "Run as administrator".'
+                    : 'Jalankan sebagai pemilik folder (mis. sudo -u www-data php artisan app:update) atau perbaiki izin folder storage.'));
+        }
+
+        return [
+            'versi' => trim(File::get(base_path('app_version.txt'))),
+            'versi_db' => trim(File::get(base_path('db_version.txt'))),
+            'versi_lama' => Setting::where('key', 'app_version')->value('value'),
+            'database' => $namaDb,
+            'ukuran' => $ukuran,
+            'sistem' => PHP_OS_FAMILY . ' | PHP ' . PHP_VERSION,
+        ];
+    }
+
+    /** Backup database. false = gagal (pesan sudah ditampilkan, database belum diubah). */
+    private function jalankanBackup(array $info): bool
+    {
+        $layanan = app(BackupDatabase::class);
+        $folder = $layanan->folder();
+        $bebas = @disk_free_space(is_dir($folder) ? $folder : storage_path());
+        $this->line('      Membackup database ' . $info['database'] . ' (' . $this->ukuran($info['ukuran']) . '). Bisa beberapa menit,');
+        $this->line('      JANGAN tutup jendela ini ...');
+        if ($bebas !== false && $bebas < $info['ukuran']) {
+            $this->warn('      Peringatan: sisa ruang disk ' . $this->ukuran((int) $bebas) . ', mungkin tidak cukup untuk backup.');
+        }
+        try {
+            $this->backup = $layanan->jalankan();
+        } catch (Throwable $e) {
+            Log::error('app:update: backup gagal, update dihentikan', ['error' => $e->getMessage()]);
+            $alasan = array_values(array_filter(array_map('trim', explode("\n", $e->getMessage()))));
+            $baris = ['Masalah : Backup database tidak berhasil dibuat.'];
+            foreach (array_slice($alasan, 0, 5) as $a) {
+                $baris[] = '          - ' . $this->ringkas($a);
+            }
+            $baris[] = 'Status  : Update DIHENTIKAN. Database BELUM diubah sama sekali, data Anda aman.';
+            $baris[] = '';
+            $baris[] = 'Pilihan:';
+            $baris[] = '  1. Perbaiki penyebabnya (mis. kosongkan ruang disk), lalu ulangi: php artisan app:update';
+            $baris[] = '  2. Backup manual dari menu Pengaturan > Backup/Restore, lalu update tanpa backup otomatis:';
+            $baris[] = '     php artisan app:update --db-lewat';
+            $this->kotakGagal('BACKUP GAGAL', $baris);
+            return false;
+        }
+        foreach ($this->backup['catatan'] as $catatan) {
+            $this->line('      <comment>' . $this->ringkas($catatan) . '</comment>');
+        }
+        $this->line('      <info>OK</info> Backup selesai (' . $this->ukuran($this->backup['ukuran']) . ', lewat ' . $this->backup['jalur'] . ')');
+        $this->line('         ' . $this->backup['berkas']);
+        return true;
+    }
+
     /**
-     * Seluruh perubahan database dalam satu transaksi. Mengembalikan jumlah tabel yang diperiksa.
+     * Seluruh perubahan database dalam satu transaksi. Mengembalikan [jumlah sebelum, jumlah sesudah] per tabel.
      * Melempar galat (setelah rollback) bila ada langkah gagal atau ada data berkurang.
      */
-    private function perbaruiDatabase(string $versi, string $versiDb, bool $uji): int
+    private function perbaruiDatabase(string $versi, string $versiDb, bool $uji): array
     {
         DB::beginTransaction();
         try {
-            $this->langkah = 'Menghitung data';
+            $this->langkah('3', 'Menghitung data');
             $sebelum = $this->hitungData();
-            $this->line('<info>[1/4]</info> Menghitung data ...... ' . count($sebelum) . ' tabel | ' . $this->ringkasJumlah($sebelum));
+            $this->line('      ' . count($sebelum) . ' tabel | ' . $this->ringkasJumlah($sebelum));
 
+            $this->langkah('4', 'Semester, peran & struktur database');
             $this->langkah = 'Semester & tahun ajaran';
-            $this->line('<info>[2/4]</info> Semester, peran & migrasi');
             $this->jalankan('app:update-smt');
 
             $this->langkah = 'Peran & hak akses';
             $this->perbaruiPeran();
 
-            $this->langkah = 'Migrasi database';
+            $this->langkah = 'Migrasi (struktur) database';
             // Seperti versi resmi: tanpa --force. Di APP_ENV=production migrate bertanya "Are you sure?"; dijawab No
             // → kode keluar bukan 0 → seluruh update dibatalkan (rollback), tidak lagi terlewat diam-diam.
             $this->jalankan('migrate');
 
+            $this->langkah('5', 'Data referensi, versi & cek data');
             $this->langkah = 'Data referensi & versi';
-            $this->line('<info>[3/4]</info> Data referensi & versi');
             $this->perbaruiReferensi($versi, $versiDb);
 
             $this->langkah = 'Cek data';
@@ -143,7 +276,7 @@ class Update extends Command
             if ($berkurang) {
                 throw new RuntimeException("Ada data yang berkurang:\n" . implode("\n", $berkurang));
             }
-            $this->line('<info>[4/4]</info> Cek data ............. ' . $this->ringkasJumlah($sesudah) . ' | tidak ada data berkurang ✓');
+            $this->line('      <info>OK</info> Tidak ada data yang berkurang (' . count($sesudah) . ' tabel diperiksa)');
 
             if (DB::transactionLevel() !== 1) {
                 throw new RuntimeException('Transaksi database tidak seimbang (level ' . DB::transactionLevel() . '), update dibatalkan demi keamanan.');
@@ -158,7 +291,7 @@ class Update extends Command
         } else {
             DB::commit();
         }
-        return count($sebelum);
+        return [$sebelum, $sesudah];
     }
 
     /** Rollback seluruh transaksi (semua level), apa pun yang terjadi di dalamnya. */
@@ -300,11 +433,11 @@ class Update extends Command
     private function cobaJalankan(string $perintah, array $opsi = []): void
     {
         try {
-            if ($this->call($perintah, $opsi) !== self::SUCCESS) {
-                $this->warn("Peringatan: `{$perintah}` tidak berhasil. Database tetap aman; coba jalankan ulang perintah itu.");
+            if ($this->callSilently($perintah, $opsi) !== self::SUCCESS) {
+                $this->warn("      Peringatan: `{$perintah}` tidak berhasil. Database tetap aman; coba jalankan ulang: php artisan {$perintah}");
             }
         } catch (Throwable $e) {
-            $this->warn("Peringatan: `{$perintah}` gagal: " . $this->ringkas($e->getMessage()));
+            $this->warn("      Peringatan: `{$perintah}` gagal: " . $this->ringkas($e->getMessage()));
         }
     }
 
@@ -329,8 +462,8 @@ class Update extends Command
         }
         $folderBiasa = is_dir($link) && !is_link($link) && $tujuan === realpath(public_path()) . DIRECTORY_SEPARATOR . 'storage';
         if ($folderBiasa && count(scandir($link)) > 2) {
-            $this->warn('Peringatan: public/storage adalah folder biasa berisi berkas (bukan link), jadi TIDAK diubah.');
-            $this->warn('Pindahkan isinya ke storage/app/public, hapus folder public/storage, lalu jalankan `php artisan storage:link`.');
+            $this->warn('      Peringatan: public/storage adalah folder biasa berisi berkas (bukan link), jadi TIDAK diubah.');
+            $this->warn('      Pindahkan isinya ke storage/app/public, hapus folder public/storage, lalu jalankan `php artisan storage:link`.');
             return;
         }
         // Link lama/rusak atau folder kosong. unlink/rmdir tidak pernah menghapus isi folder tujuan link.
@@ -338,38 +471,121 @@ class Update extends Command
             @unlink($link) || @rmdir($link);
         }
         if (file_exists($link) || is_link($link)) {
-            $this->warn('Peringatan: public/storage tidak bisa diperbarui. Hapus manual lalu jalankan `php artisan storage:link`.');
+            $this->warn('      Peringatan: public/storage tidak bisa diperbarui. Hapus manual lalu jalankan `php artisan storage:link`.');
             return;
         }
         $this->cobaJalankan('storage:link');
     }
 
+    // ------------------------------------------------------------------ tampilan
+
+    private function langkah(string $nomor, string $judul): void
+    {
+        $this->langkah = $judul;
+        $this->newLine();
+        $this->line('<info>[' . $nomor . '/' . self::JUMLAH_LANGKAH . ']</info> <options=bold>' . $judul . '</>');
+    }
+
+    private function garis(string $warna, string $huruf = '='): void
+    {
+        $this->line('<fg=' . $warna . '>' . str_repeat($huruf, 66) . '</>');
+    }
+
+    private function kotakJudul(array $info, bool $uji, bool $tanpaBackup): void
+    {
+        $mode = $uji ? 'UJI (semua perubahan dibatalkan di akhir)'
+            : ($tanpaBackup ? 'Update TANPA backup (--db-lewat)' : 'Update biasa (backup otomatis)');
+        $this->line('      <info>OK</info> Database terhubung, e-Rapor terpasang, folder storage bisa ditulis');
+        $this->newLine();
+        $this->garis('cyan');
+        $this->line('<fg=cyan;options=bold> UPDATE e-RAPOR SMK</>');
+        $this->garis('cyan');
+        $this->line(' Versi     : ' . ($info['versi_lama'] ?: '?') . '  ->  ' . $info['versi']);
+        $this->line(' Database  : ' . $info['database'] . ' (' . $this->ukuran($info['ukuran']) . ')');
+        $this->line(' Sistem    : ' . $info['sistem']);
+        $this->line(' Mode      : ' . $mode);
+        $this->garis('cyan');
+    }
+
+    private function kotakSelesai(string $judul, array $info, array $sebelum, array $sesudah, float $mulai, array $pesan): void
+    {
+        $this->newLine();
+        $this->garis('green');
+        $this->line('<fg=green;options=bold> ' . $judul . '</>');
+        $this->garis('green');
+        $this->line(' Versi     : ' . ($info['versi_lama'] ?: '?') . '  ->  ' . $info['versi']);
+        if ($this->backup) {
+            $this->line(' Backup    : ' . $this->backup['berkas']);
+            $this->line('             (' . $this->ukuran($this->backup['ukuran']) . '; bisa diunduh/di-restore di Pengaturan > Backup/Restore)');
+        } elseif (!$this->option('uji')) {
+            $this->line(' Backup    : tidak dibuat (--db-lewat)');
+        }
+        $this->line(' Data      : (sebelum -> sesudah)');
+        foreach (self::TABEL_RINGKASAN as $tabel => $nama) {
+            if (array_key_exists($tabel, $sebelum)) {
+                $this->line(sprintf('   %-16s %10s  ->  %s', $nama, $this->angka($sebelum[$tabel]), $this->angka($sesudah[$tabel] ?? 0)));
+            }
+        }
+        if (!$this->option('uji')) {
+            try {
+                if ($semester = Semester::where('periode_aktif', 1)->value('nama')) {
+                    $this->line(' Semester  : ' . $semester . ' (aktif)');
+                }
+            } catch (Throwable $e) {
+                // hanya informasi
+            }
+        }
+        $this->line(' Waktu     : ' . $this->durasi(microtime(true) - $mulai));
+        $this->line(' Riwayat   : storage/logs/update.log');
+        $this->garis('green', '-');
+        foreach ($pesan as $p) {
+            $this->line(' ' . $p);
+        }
+        $this->garis('green');
+    }
+
+    private function kotakGagal(string $judul, array $baris): void
+    {
+        $this->newLine();
+        $this->garis('red');
+        $this->line('<fg=white;bg=red;options=bold> ' . $judul . ' </>');
+        $this->garis('red');
+        foreach ($baris as $b) {
+            $this->line(' ' . $b);
+        }
+        $this->garis('red');
+    }
+
     private function tampilkanGagal(Throwable $e, bool $uji): void
     {
-        $baris = array_values(array_filter(array_map('trim', explode("\n", $e->getMessage()))));
-        $this->newLine();
-        $this->error(' UPDATE GAGAL ');
-        $this->line('  Langkah : ' . $this->langkah);
-        $this->line('  Masalah : ' . $this->ringkas($baris[0] ?? get_class($e)));
-        foreach (array_slice($baris, 1, 10) as $b) {
-            $this->line('            - ' . $this->ringkas($b));
+        $pesan = array_values(array_filter(array_map('trim', explode("\n", $e->getMessage()))));
+        $baris = [
+            'Langkah : ' . $this->langkah,
+            'Masalah : ' . $this->ringkas($pesan[0] ?? get_class($e)),
+        ];
+        foreach (array_slice($pesan, 1, 10) as $b) {
+            $baris[] = '          - ' . $this->ringkas($b);
         }
-        if (count($baris) > 11) {
-            $this->line('            ... dan ' . (count($baris) - 11) . ' lainnya (lihat storage/logs/laravel.log)');
+        if (count($pesan) > 11) {
+            $baris[] = '          ... dan ' . (count($pesan) - 11) . ' lainnya (lihat storage/logs/laravel.log)';
         }
         if ($uji) {
-            $this->line('  Status  : MODE UJI, tidak ada perubahan yang disimpan. Update ini TIDAK AMAN dijalankan.');
+            $baris[] = 'Status  : MODE UJI, tidak ada perubahan yang disimpan. Update ini BELUM AMAN dijalankan.';
         } else {
-            $this->line('  Status  : SEMUA perubahan database DIBATALKAN. Data Anda aman, sama seperti sebelum update.');
+            $baris[] = 'Status  : SEMUA perubahan database DIBATALKAN. Data Anda aman, sama seperti sebelum update.';
+            if ($this->backup) {
+                $baris[] = 'Backup  : ' . $this->backup['berkas'] . ' (cadangan tambahan, tidak perlu di-restore)';
+            }
         }
-        $this->line('  Detail  : storage/logs/laravel.log dan storage/logs/update.log');
-        $this->newLine();
-        $this->line('  Yang perlu dilakukan:');
-        $this->line('  - Salin pesan ini dan laporkan ke pengembang. Jangan ulangi update sebelum ada perbaikan.');
+        $baris[] = 'Detail  : storage/logs/laravel.log dan storage/logs/update.log';
+        $baris[] = '';
+        $baris[] = 'Yang perlu dilakukan:';
+        $baris[] = '  - Foto/salin pesan ini dan laporkan ke pengembang. Jangan ulangi update sebelum ada perbaikan.';
         if (!$uji) {
-            $this->line('  - Catatan teknisi: kode program sudah versi baru, database masih versi lama. Bila ada halaman');
-            $this->line('    yang error, kembalikan kode ke versi sebelum `git pull` dengan: git reset --hard ORIG_HEAD');
+            $baris[] = '  - e-Rapor tetap bisa dipakai. Bila ada halaman yang error (kode sudah versi baru, database masih';
+            $baris[] = '    versi lama), kembalikan kode ke versi sebelum `git pull` dengan: git reset --hard ORIG_HEAD';
         }
+        $this->kotakGagal($uji ? 'UJI GAGAL' : 'UPDATE GAGAL', $baris);
     }
 
     private function catatRiwayat(string $status, ?string $dari, string $ke, string $keterangan): void
@@ -384,21 +600,12 @@ class Update extends Command
         }
     }
 
-    private function versiTerpasang(): ?string
-    {
-        try {
-            return Setting::where('key', 'app_version')->value('value');
-        } catch (Throwable $e) {
-            return null;
-        }
-    }
-
     private function ringkasJumlah(array $jumlah): string
     {
         $teks = [];
-        foreach (self::TABEL_RINGKASAN as $tabel) {
+        foreach (self::TABEL_RINGKASAN as $tabel => $nama) {
             if (array_key_exists($tabel, $jumlah)) {
-                $teks[] = $tabel . ' ' . $this->angka($jumlah[$tabel]);
+                $teks[] = strtolower($nama) . ' ' . $this->angka($jumlah[$tabel]);
             }
         }
         return implode(' | ', $teks);
@@ -412,6 +619,19 @@ class Update extends Command
     private function angka(int $n): string
     {
         return number_format($n, 0, ',', '.');
+    }
+
+    private function ukuran(int $byte): string
+    {
+        return $byte >= 1073741824
+            ? number_format($byte / 1073741824, 1, ',', '.') . ' GB'
+            : number_format($byte / 1048576, 1, ',', '.') . ' MB';
+    }
+
+    private function durasi(float $detik): string
+    {
+        $detik = (int) round($detik);
+        return $detik >= 60 ? intdiv($detik, 60) . ' menit ' . ($detik % 60) . ' detik' : $detik . ' detik';
     }
 
     private function ringkas(string $teks): string

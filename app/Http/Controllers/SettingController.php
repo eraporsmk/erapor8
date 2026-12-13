@@ -12,6 +12,7 @@ use App\Exports\PenggunaWorkbook;
 use App\Models\AnggotaRombel;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Services\DumpPostgres;
+use App\Services\BackupDatabase;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Http\Request;
@@ -1031,42 +1032,19 @@ class SettingController extends Controller
         if($tolak = $this->bukanAdminBackup()){
             return $tolak;
         }
-        Storage::deleteDirectory('app/backup-temp');
-        $catatan = [];
-        if(function_exists('proc_open')){
-            try {
-                $exitCode = Artisan::call('backup:run --only-db --disable-notifications');
-                $output = Artisan::output();
-                $final = array_filter(collect(Str::of($output)->explode("\r\n")->all())->reject(function ($value) {
-                    return Str::contains($value, '#');
-                })->unique()->all());
-                if ($exitCode === 0) {
-                    return response()->json([
-                        'message' => 'Backup berhasil dijalankan',
-                        'output' => $final,
-                        'exitCode' => $exitCode,
-                    ]);
-                }
-                $catatan[] = 'pg_dump gagal, dialihkan ke backup PHP.';
-            } catch (\Throwable $e) {
-                $catatan[] = 'pg_dump tidak bisa dijalankan, dialihkan ke backup PHP.';
-            }
-        }
         try {
-            $hasil = app(DumpPostgres::class)->backupZip(storage_path('app/private/'.$this->folder));
+            $hasil = app(BackupDatabase::class)->jalankan();
             return response()->json([
                 'message' => 'Backup berhasil dijalankan',
-                'output' => array_merge($catatan, [
-                    'Database: '.$hasil['tabel'].' tabel, '.$hasil['view'].' view, '.number_format($hasil['baris'], 0, ',', '.').' baris data.',
-                    'Berkas: '.basename($hasil['zip']).' ('.number_format($hasil['ukuran'] / 1048576, 1, ',', '.').' MB).',
+                'output' => array_merge($hasil['catatan'], $hasil['output'], [
+                    'Berkas: '.basename($hasil['berkas']).' ('.number_format($hasil['ukuran'] / 1048576, 1, ',', '.').' MB, lewat '.$hasil['jalur'].').',
                 ]),
                 'exitCode' => 0,
             ]);
         } catch (\Throwable $e) {
-            Log::error('Backup database (PHP) gagal', ['error' => $e->getMessage()]);
             return response()->json([
                 'message' => 'Backup gagal dijalankan',
-                'output' => array_merge($catatan, [$e->getMessage()]),
+                'output' => array_values(array_filter(explode("\n", $e->getMessage()))),
                 'exitCode' => 1,
             ]);
         }

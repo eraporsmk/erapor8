@@ -4,10 +4,10 @@ Untuk e-Rapor yang dipasang dengan installer Windows, di folder `C:\eRaporSMK\da
 
 ---
 
-## 1. Backup dulu (sangat disarankan)
+## 1. Backup database: otomatis
 
-Login sebagai **Admin** → **Pengaturan** → **Backup/Restore Database** → klik **Backup**.
-Simpan juga salinan berkas backup di flashdisk atau Google Drive.
+`php artisan app:update` **selalu membackup database lebih dulu** sebelum mengubah apa pun. Berkas backup tampil di
+**Pengaturan → Backup/Restore Database** (bisa diunduh). Sesekali simpan salinannya di flashdisk atau Google Drive.
 
 ## 2. Jalankan update
 
@@ -21,8 +21,9 @@ git pull origin main
 php artisan app:update
 ```
 
-   `php artisan app:update` sudah termasuk **migrate** (perubahan tabel database) dan bersih-bersih cache, jadi tidak
-   perlu menjalankan `php artisan migrate` sendiri. Tunggu sampai muncul kembali `C:\eRaporSMK\dataweb>`.
+   `php artisan app:update` sudah termasuk **backup database**, **migrate** (perubahan tabel database) dan
+   bersih-bersih cache, jadi tidak perlu menjalankan `php artisan migrate` sendiri. Tunggu sampai muncul
+   **UPDATE BERHASIL** dan kembali ke `C:\eRaporSMK\dataweb>`.
 3. Buka e-Rapor di browser, tekan **Ctrl + F5**.
 
 Selesai. Lakukan langkah 1–2 setiap kali ada pembaruan.
@@ -31,8 +32,10 @@ Selesai. Lakukan langkah 1–2 setiap kali ada pembaruan.
 
 ## Pengaman data saat update
 
-`php artisan app:update` melindungi database secara otomatis:
+`php artisan app:update` melindungi database secara otomatis, berlapis:
 
+- **Backup otomatis** sebelum update (Windows & Linux). Jika backup gagal, update **dihentikan** sebelum database
+  disentuh; tidak ada yang berubah.
 - Selama update, e-Rapor menampilkan **"sedang pemeliharaan"** supaya tidak ada yang sedang input nilai. Setelah
   selesai (berhasil maupun gagal) e-Rapor dibuka kembali otomatis.
 - Semua perubahan database dijalankan sekaligus. Jika ada **error**, atau ada **data yang berkurang** (misalnya data
@@ -51,6 +54,27 @@ php artisan app:update --uji
 
 Semua langkah update dijalankan lalu **dibatalkan semuanya**, jadi tidak ada yang tersimpan. Jika muncul
 **"UJI SELESAI: update ini AMAN dijalankan"**, lanjutkan dengan `php artisan app:update`.
+
+### Pilihan perintah update
+
+| Perintah | Kapan dipakai |
+|---|---|
+| `php artisan app:update` | Update biasa. **Backup dulu**, lalu update. Disarankan. |
+| `php artisan app:update --uji` | Mencoba update tanpa menyimpan apa pun (tanpa backup, semua dibatalkan di akhir). |
+| `php artisan app:update --db-lewat` | Update **tanpa backup** (misalnya disk penuh dan sudah backup manual). Tetap dilindungi pembatalan otomatis. |
+| `php artisan app:update --help` | Menampilkan penjelasan perintah di atas. |
+
+### Jika muncul "BACKUP GAGAL"
+
+```
+ BACKUP GAGAL
+ Masalah : Backup database tidak berhasil dibuat.
+ Status  : Update DIHENTIKAN. Database BELUM diubah sama sekali, data Anda aman.
+```
+
+Database tidak berubah. Pilih salah satu:
+1. Perbaiki penyebabnya (biasanya ruang disk penuh), lalu ulangi `php artisan app:update`.
+2. Backup manual dari **Pengaturan → Backup/Restore Database**, lalu jalankan `php artisan app:update --db-lewat`.
 
 ### Jika muncul "UPDATE GAGAL"
 
@@ -84,8 +108,24 @@ lalu ulangi `php artisan app:update`.
 
 ### Jangan jalankan perintah ini di e-Rapor yang sudah berisi data
 
-`php artisan db:seed`, `php artisan migrate:fresh`, `php artisan migrate:refresh`, `php artisan db:wipe`.
-Perintah tersebut hanya untuk instalasi baru dan bisa mengosongkan database.
+`php artisan db:seed`, `php artisan migrate:fresh`, `php artisan migrate:refresh`, `php artisan db:wipe`,
+`php artisan app:restore` (mengganti seluruh database dengan backup terakhir).
+Perintah tersebut hanya untuk instalasi baru / pemulihan dan bisa mengosongkan database. `db:seed` dan
+`app:install` kini menolak berjalan bila database sudah berisi data sekolah.
+
+---
+
+## Instalasi baru (database masih kosong)
+
+Setelah `.env` berisi koneksi database dan `composer install` selesai, cukup satu perintah:
+
+```
+php artisan app:install
+```
+
+Perintah ini membuat database (bila belum ada), tabel, dan data awal, lalu mengatur semester aktif. Setelah itu
+daftarkan sekolah lewat aplikasi sinkron Dapodik (**Registrasi ke e-Rapor**) atau `php artisan app:register`, dan
+login memakai email & password admin Dapodik.
 
 ---
 

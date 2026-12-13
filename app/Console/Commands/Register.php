@@ -24,7 +24,7 @@ class Register extends Command
      *
      * @var string
      */
-    protected $description = 'Command description';
+    protected $description = 'Daftarkan sekolah lewat server erapor-smk.net (perlu internet): NPSN, email & password Dapodik';
 
     /**
      * Execute the console command.

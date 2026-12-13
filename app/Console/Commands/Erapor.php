@@ -26,7 +26,7 @@ class Erapor extends Command
      *
      * @var string
      */
-    protected $description = 'Command description';
+    protected $description = 'Internal: kirim data nilai e-Rapor ke server';
 
     /**
      * Execute the console command.

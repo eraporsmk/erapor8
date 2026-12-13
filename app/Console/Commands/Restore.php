@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use App\Services\BackupDatabase;
 
 class Restore extends Command
 {
@@ -19,7 +20,7 @@ class Restore extends Command
      *
      * @var string
      */
-    protected $description = 'Command description';
+    protected $description = 'PERHATIAN: ganti SELURUH database dengan isi backup TERAKHIR (data sekarang hilang), lalu app:update';
 
     /**
      * Execute the console command.
@@ -33,12 +34,25 @@ class Restore extends Command
         //$this->call('migrate:refresh');
         //$this->call('migrate:reset');
         //$this->call('backup:restore');
+        $terakhir = collect(glob(app(BackupDatabase::class)->folder().DIRECTORY_SEPARATOR.'*.zip') ?: [])->sort()->last();
+        if (!$terakhir) {
+            $this->error('Tidak ada berkas backup di '.app(BackupDatabase::class)->folder());
+            return self::FAILURE;
+        }
+        $this->warn('PERHATIAN: SELURUH database sekarang akan DIGANTI dengan isi backup:');
+        $this->warn('  '.$terakhir.' ('.date('d-m-Y H:i', filemtime($terakhir)).')');
+        $this->warn('Data yang dibuat SETELAH backup itu akan hilang.');
+        if (!$this->confirm('Lanjutkan restore?', false)) {
+            $this->info('Restore dibatalkan, database tidak diubah.');
+            return self::SUCCESS;
+        }
         $options = [
             '--backup' => 'latest',
             '--no-interaction' => TRUE,
             '--reset' => TRUE
         ];
         $this->call('backup:restore', $options);
-        $this->call('app:update');
+        // Data baru saja dipulihkan DARI berkas backup, jadi tidak perlu dibackup lagi sebelum update.
+        $this->call('app:update', ['--db-lewat' => true]);
     }
 }

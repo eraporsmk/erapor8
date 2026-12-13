@@ -62,25 +62,17 @@ DB_PASSWORD=db_pass
 composer install
 ```
 
-## Generate App Key
+## Pasang aplikasi (satu perintah)
 
 ```bash
-php artisan key:generate
+php artisan app:install
 ```
 
-## Migration
+Membuat APP_KEY, database (bila belum ada), tabel, dan data awal, lalu mengatur semester aktif sesuai tanggal.
+Aman diulang bila terputus, dan **menolak berjalan** bila database sudah berisi data sekolah.
 
-- Membuat struktur table
-
-```bash
-php artisan migrate
-```
-
-- Jalankan seeder
-
-```bash
-php artisan db:seed
-```
+Setelah itu daftarkan sekolah lewat aplikasi sinkron Dapodik (**Registrasi ke e-Rapor**) atau
+`php artisan app:register`, lalu login memakai email & password admin Dapodik.
 
 ## Panduan Aplikasi
 
@@ -134,6 +126,15 @@ composer install
 
 ```bash
 php artisan app:update
+```
+
+Database **dibackup otomatis** lebih dulu, lalu update berjalan dalam satu transaksi: bila ada error atau ada data
+yang berkurang, semua dibatalkan. Pilihan lain:
+
+```bash
+php artisan app:update --uji       # coba tanpa menyimpan apa pun
+php artisan app:update --db-lewat  # tanpa backup (tidak disarankan)
+php artisan app:update --help      # penjelasan lengkap
 ```
 
 ## Edit file .env untuk menampilkan foto profile
