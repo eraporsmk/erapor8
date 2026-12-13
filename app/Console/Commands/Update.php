@@ -184,9 +184,12 @@ TXT;
             throw new RuntimeException('Tidak bisa terhubung ke database. Periksa DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME,'
                 . ' DB_PASSWORD di file .env dan pastikan PostgreSQL berjalan. Detail: ' . $this->ringkas($e->getMessage()));
         }
-        if (!Schema::hasTable('migrations') || !Schema::hasTable('settings') || !Schema::hasTable('semester')) {
-            throw new RuntimeException('Database "' . $namaDb . '" belum terpasang (instalasi baru). '
-                . 'Untuk memasang e-Rapor pertama kali jalankan: php artisan app:install');
+        // Tabel inti e-Rapor. Perhatikan skema: semester ada di skema `ref`, bukan `public`.
+        $tabelInti = ['migrations', 'settings', 'sekolah', 'ref.semester'];
+        $tidakAda = array_values(array_filter($tabelInti, fn ($t) => !Schema::hasTable($t)));
+        if ($tidakAda) {
+            throw new RuntimeException('Database "' . $namaDb . '" belum terpasang (tabel ' . implode(', ', $tidakAda) . ' tidak ada). '
+                . 'Bila ini instalasi baru jalankan: php artisan app:install. Bila e-Rapor sudah dipakai, periksa DB_DATABASE di .env.');
         }
         if (!is_writable(storage_path()) || !is_writable(storage_path('logs'))) {
             throw new RuntimeException('Folder storage tidak bisa ditulis (' . storage_path() . '). '
