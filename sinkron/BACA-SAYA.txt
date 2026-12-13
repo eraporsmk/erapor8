@@ -1,0 +1,176 @@
+=====================================================================
+  e-Rapor SMK Synchronizer (versi Go)  v2.0.3-go
+  by mryes | SMK BUDI UTOMO WAY JEPARA LAMPUNG TIMUR
+=====================================================================
+
+Aplikasi untuk mengirim data dari Dapodik lokal ke e-Rapor SMK versi 8.
+Tidak perlu login, tidak perlu PHP, tidak perlu internet.
+Cukup: buka aplikasi -> pilih sekolah -> isi URL e-Rapor -> kirim.
+
+Data yang dikirim sama persis dengan synchronizer versi PHP, tetapi lebih
+tahan untuk data besar: dikirim per potongan dan dicoba ulang otomatis
+bila e-Rapor sedang lambat.
+
+
+ISI ZIP
+-------
+  erapor-sync.exe         Aplikasi untuk Windows 64-bit (pakai yang ini)
+  erapor-sync-32bit.exe   Untuk Windows 32-bit (komputer lama)
+  BACA-SAYA.txt           Panduan ini
+
+
+SYARAT
+------
+  - Komputer Windows yang sudah terpasang aplikasi Dapodik (service
+    DapodikDB berjalan). Aplikasi ini dijalankan di komputer tersebut.
+  - Aplikasi e-Rapor SMK versi 8.0.5 atau lebih baru (perbaikan
+    penyimpanan data sinkron sudah termasuk; tidak perlu mengganti
+    file e-Rapor). e-Rapor boleh di:
+      a. komputer yang sama dengan Dapodik
+         -> URL contoh: http://localhost:8154
+      b. komputer lain di jaringan sekolah
+         -> URL contoh: http://192.168.1.10:8154
+      c. VPS / hosting (online, pakai domain)
+         -> URL contoh: https://erapor.sekolahku.sch.id
+         -> komputer Dapodik harus terhubung ke internet saat kirim data
+    Masih e-Rapor 8.0.4 atau lebih lama? Perbarui dulu e-Rapor ke versi
+    terbaru.
+  - Password database Dapodik: biasanya tidak perlu diisi. Hanya diisi
+    jika aplikasi menampilkan "password salah atau kosong".
+
+
+CARA MEMAKAI
+------------
+  1. Ekstrak ZIP ini ke folder mana saja, misalnya C:\eRapor-Sync-Go
+     (jangan dijalankan langsung dari dalam ZIP).
+
+  2. Klik dua kali erapor-sync.exe.
+     Jendela hitam akan terbuka (biarkan terbuka) dan browser otomatis
+     membuka http://localhost:7011
+     Jika Windows menampilkan "Windows protected your PC", klik
+     "More info" lalu "Run anyway".
+
+  3. Langkah 1 - Hubungkan ke Dapodik
+     Semua isian sudah terisi otomatis dengan nilai bawaan Dapodik:
+       Host 127.0.0.1 | Port 54532 | Database pendataan | User postgres
+     Password biarkan kosong. Aplikasi langsung mencoba terhubung.
+     Jika status "Terhubung ke Dapodik" sudah hijau, lanjut ke langkah 2.
+     Jika muncul "password salah atau kosong", isi password database
+     Dapodik sekolah Anda lalu klik Hubungkan.
+
+  4. Langkah 2 - Pilih Sekolah & Semester
+     Pilih sekolah, klik Pilih. Semester bawaan: tahun ajaran aktif
+     (Ganjil + Genap). Bisa juga dipilih satu semester saja.
+
+  5. Langkah 3 - URL e-Rapor
+     Isi alamat e-Rapor tanpa "/" di akhir, lalu klik "Simpan & Cek".
+       - di komputer yang sama : http://localhost:8154
+       - di VPS / hosting      : https://erapor.sekolahku.sch.id
+     Jika sekolah belum terdaftar: isi "Password admin e-Rapor"
+     (minimal 8 karakter, huruf & angka, atau klik "Buat Acak"), lalu
+     klik "Registrasi ke e-Rapor".
+     Cocok untuk e-Rapor yang baru di-install (belum ada sekolahnya).
+     Setelah registrasi, login e-Rapor memakai:
+       Email    : email (username) akun operator sekolah di Dapodik
+       Password : password yang Anda isi saat registrasi
+     CATAT password tersebut. Tidak ada password bawaan: setiap sekolah
+     menentukan password admin sendiri.
+     Password admin TIDAK diubah oleh registrasi ulang atau kirim data.
+     Tombol "Buat / Cek Akun Admin" (khusus e-Rapor di komputer yang
+     sama):
+       - akun admin belum ada / terhapus -> dibuat dengan password yang
+         Anda isi;
+       - akun sudah ada -> password TIDAK diubah;
+       - lupa password: centang "Ganti password admin", isi password
+         baru, lalu klik tombol.
+
+  6. Langkah 4 - Kirim Data
+     Klik "Kirim Semua Data", atau tombol "Kirim" per baris.
+     Progres dan pesan error tampil di kotak log.
+
+  Setiap langkah punya tombol "?" berisi penjelasan lengkap, termasuk
+  alasan jika jumlah data 0 dan cara memperbaikinya di Dapodik.
+
+
+JIKA E-RAPOR DI VPS / HOSTING
+-----------------------------
+  1. Pastikan e-Rapor di server sudah versi 8.0.5 atau lebih baru.
+
+  2. Di aplikasi ini, langkah 3: isi URL domain e-Rapor, contoh
+     https://erapor.sekolahku.sch.id  lalu klik "Simpan & Cek".
+     Bagian "Folder e-Rapor di komputer ini" boleh diabaikan (status
+     "tidak ditemukan" itu wajar, karena e-Rapor tidak ada di komputer
+     ini). Tombol "Buat / Cek Akun Admin" hanya untuk e-Rapor di
+     komputer yang sama.
+
+  3. Lanjut langkah 4 - Kirim Data. Pastikan internet stabil; data
+     dikirim per potongan dan dicoba ulang otomatis bila koneksi lambat.
+
+
+PENGATURAN
+----------
+  Pengaturan disimpan di file config.json di folder yang sama dengan
+  aplikasi. JANGAN membagikan config.json ke orang lain. Untuk mengulang
+  dari awal, hapus file config.json.
+
+
+PERINTAH TAMBAHAN (opsional, lewat Command Prompt)
+--------------------------------------------------
+  erapor-sync.exe -dryrun        Uji seluruh proses kirim TANPA mengirim
+                                 ke e-Rapor (cek jumlah & error).
+  erapor-sync.exe -port 7020     Pakai port lain bila 7011 terpakai.
+  erapor-sync.exe -no-browser    Jangan buka browser otomatis.
+
+
+PERUBAHAN v2.0.2 - v2.0.3
+------------------------
+  - Registrasi ke e-Rapor: password admin diisi sendiri oleh operator
+    (minimal 8 karakter, huruf & angka; ada tombol "Buat Acak").
+    Login e-Rapor: email operator Dapodik + password tersebut.
+  - Tombol baru "Buat / Cek Akun Admin": membuat akun admin bila
+    belum ada / terhapus. Akun yang sudah ada tidak diubah, kecuali
+    dicentang "Ganti password admin" (diganti dengan password yang
+    diisi). Langsung ke database e-Rapor di komputer ini.
+  - Email login admin e-Rapor ditampilkan di halaman aplikasi.
+  - Langkah "Perbaikan File e-Rapor (functions.php)" dihapus, dan
+    functions.php tidak lagi ikut di ZIP: semua perbaikannya sudah
+    termasuk di e-Rapor resmi 8.0.5. File patch lama (untuk 8.0.4)
+    justru akan menghapus perbaikan baru di 8.0.5 bila dipasang.
+    Langkah "Kirim Data" kini menjadi langkah 4.
+
+
+PERUBAHAN v2.0.1
+----------------
+  - Registrasi ke e-Rapor baru: admin kini bisa login dengan password
+    Dapodik. Sebelumnya registrasi tampak berhasil, tetapi login admin
+    ditolak karena password tersimpan dalam format yang tidak dikenali
+    e-Rapor.
+
+
+MASALAH UMUM
+------------
+  - "Password database Dapodik salah atau kosong"
+      Database Dapodik di komputer Anda meminta password. Isi password
+      database Dapodik, klik Hubungkan (cukup sekali, akan tersimpan).
+  - "Tidak bisa terhubung ke database Dapodik"
+      Win+R -> services.msc -> pastikan DapodikDB "Running".
+  - Sekolah tidak muncul di daftar
+      Sekolah harus sudah registrasi di aplikasi Dapodik (punya akun
+      operator).
+  - Sudah registrasi (versi lama) tetapi admin tidak bisa login
+      Di langkah 3 isi password baru, centang "Ganti password admin",
+      klik "Buat / Cek Akun Admin", lalu login dengan email operator
+      Dapodik dan password baru tersebut.
+      (e-Rapor di VPS/komputer lain: gunakan "Lupa password" di e-Rapor
+      atau minta teknisi mengganti password admin dari server.)
+  - Ekstrakurikuler 0
+      Rombel ekskul harus punya detail ekstrakurikuler (jenis, nomor SK,
+      tanggal SK, jam per minggu) dan pembina aktif. Lihat tombol "?".
+  - Gagal kirim / timeout ke e-Rapor
+      Pastikan e-Rapor bisa dibuka di browser dan URL-nya benar.
+      Untuk VPS / hosting: pastikan komputer Dapodik terhubung internet
+      dan domainnya bisa dibuka dari komputer tersebut.
+
+=====================================================================
+  by mryes | SMK BUDI UTOMO WAY JEPARA LAMPUNG TIMUR
+=====================================================================
