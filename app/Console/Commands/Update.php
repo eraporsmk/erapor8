@@ -35,7 +35,6 @@ class Update extends Command
      */
     public function handle()
     {
-        $this->call('app:update-smt');
         $all_semester = Semester::whereHas('tahun_ajaran', function($query){
             $query->where('periode_aktif', 1);
         })->get();
@@ -150,6 +149,7 @@ class Update extends Command
                 'last_sync' => now(),
             ]
         );
+        $this->call('app:update-smt');
         $this->info('Berhasil memperbaharui aplikasi e-Rapor SMK ke versi '.$version);
         return self::SUCCESS;
     }
