@@ -126,7 +126,8 @@ TXT;
             [$sebelum, $sesudah] = $this->perbaruiDatabase($info['versi'], $info['versi_db'], $uji);
         } catch (Throwable $e) {
             $this->tampilkanGagal($e, $uji);
-            $this->catatRiwayat('GAGAL', $info['versi_lama'], $info['versi'], $this->langkah . ': ' . $this->ringkas($e->getMessage()));
+            $this->catatRiwayat('GAGAL', $info['versi_lama'], $info['versi'], $this->langkah . ': ' . $this->ringkas($e->getMessage())
+                . ($this->backup ? ' | backup: ' . basename($this->backup['berkas']) : ''));
             Log::error('app:update gagal, database di-rollback', [
                 'langkah' => $this->langkah,
                 'error' => $e->getMessage(),

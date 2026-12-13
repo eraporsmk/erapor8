@@ -27,7 +27,9 @@ class BackupDatabase
     /** Folder backup (path absolut). */
     public function folder(): string
     {
-        $folder = storage_path('app/private/'.strtolower(str_replace(' ', '-', config('app.name'))));
+        // Sama dengan nama backup spatie (config/backup.php), dipakai juga oleh backup:restore.
+        $nama = config('backup.backup.name') ?: strtolower(str_replace(' ', '-', config('app.name')));
+        $folder = storage_path('app/private/'.$nama);
 
         return str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $folder);
     }
