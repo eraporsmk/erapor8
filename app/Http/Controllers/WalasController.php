@@ -15,6 +15,8 @@ use App\Models\RombelEmpatTahun;
 use App\Models\KenaikanKelas;
 use App\Models\Pembelajaran;
 use App\Models\CatatanWali;
+use App\Models\AnggotaRombel;
+use Illuminate\Support\Facades\DB;
 
 class WalasController extends Controller
 {
@@ -557,65 +559,42 @@ class WalasController extends Controller
         return $data;
     }
     private function simpan_kokurikuler(){
-        $insert = 0;
-        foreach(array_filter(request()->uraian_deskripsi) as $anggota_rombel_id => $uraian_deskripsi){
-            $insert++;
-            CatatanWali::updateOrCreate(
-                [
-                    'anggota_rombel_id' => $anggota_rombel_id,
-                    'type' => 'kokurikuler',
-                ],
-                [
-                    'sekolah_id' => request()->sekolah_id,
-                    'uraian_deskripsi' => $uraian_deskripsi,
-                    'last_sync' => now(),
-                ]
-            );
-        }
-        if($insert){
-            $data = [
-                'color' => 'success',
-                'title' => 'Berhasil!',
-                'text' => 'Data berhasil disimpan',
-            ];
-        } else {
-            $data = [
-                'color' => 'error',
-                'title' => 'Gagal!',
-                'text' => 'Data gagal disimpan. Silahkan coba beberapa saat lagi!',
-            ];
-        }
-        return $data;
+        return $this->simpanCatatanWali('kokurikuler');
     }
     private function simpan_catatan_walas(){
-        $insert = 0;
-        foreach(array_filter(request()->uraian_deskripsi) as $anggota_rombel_id => $uraian_deskripsi){
-            $insert++;
-            CatatanWali::updateOrCreate(
-                [
-                    'anggota_rombel_id' => $anggota_rombel_id,
-                    'type' => 'catatan_walas',
-                ],
-                [
-                    'sekolah_id' => request()->sekolah_id,
-                    'uraian_deskripsi' => $uraian_deskripsi,
-                    'last_sync' => now(),
-                ]
-            );
+        return $this->simpanCatatanWali('catatan_walas');
+    }
+    /**
+     * Simpan Catatan Wali Kelas / Kokurikuler (halaman biasa maupun "Isi Massal").
+     * Hanya anggota rombel milik wali kelas ini yang diproses; isian kosong = catatan siswa itu dihapus
+     * (dulu isian kosong dilewati sehingga catatan lama tidak bisa dikosongkan).
+     */
+    private function simpanCatatanWali(string $jenis): array
+    {
+        $rombel = $this->getRombel();
+        if (!$rombel) {
+            return ['color' => 'error', 'title' => 'Gagal!', 'text' => 'Rombongan belajar wali kelas tidak ditemukan.'];
         }
-        if($insert){
-            $data = [
-                'color' => 'success',
-                'title' => 'Berhasil!',
-                'text' => 'Data berhasil disimpan',
-            ];
-        } else {
-            $data = [
-                'color' => 'error',
-                'title' => 'Gagal!',
-                'text' => 'Data gagal disimpan. Silahkan coba beberapa saat lagi!',
-            ];
+        $isian = collect(request()->uraian_deskripsi ?? [])->map(fn ($teks) => trim((string) $teks));
+        $sah = AnggotaRombel::where('rombongan_belajar_id', $rombel->rombongan_belajar_id)
+            ->whereIn('anggota_rombel_id', $isian->keys()->all())
+            ->pluck('anggota_rombel_id')->all();
+        $isian = $isian->only($sah);
+        $terisi = $isian->filter(fn ($teks) => $teks !== '');
+        $kosong = $isian->filter(fn ($teks) => $teks === '')->keys()->all();
+        $dihapus = DB::transaction(function () use ($terisi, $kosong, $jenis) {
+            foreach ($terisi as $anggota_rombel_id => $teks) {
+                CatatanWali::updateOrCreate(
+                    ['anggota_rombel_id' => $anggota_rombel_id, 'type' => $jenis],
+                    ['sekolah_id' => request()->sekolah_id, 'uraian_deskripsi' => $teks, 'last_sync' => now()]
+                );
+            }
+            return $kosong ? CatatanWali::whereIn('anggota_rombel_id', $kosong)->where('type', $jenis)->delete() : 0;
+        });
+        if (!$terisi->count() && !$dihapus) {
+            return ['color' => 'warning', 'title' => 'Belum ada isian', 'text' => 'Belum ada catatan yang diisi.'];
         }
-        return $data;
+        $teks = $terisi->count().' catatan tersimpan'.($dihapus ? ", {$dihapus} catatan dihapus" : '').'.';
+        return ['color' => 'success', 'title' => 'Berhasil!', 'text' => $teks];
     }
 }

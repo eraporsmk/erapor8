@@ -11,6 +11,13 @@ export default [
         subject: 'Administrator',
       },
       {
+        title: 'Tanda Tangan Wali Kelas',
+        to: 'pengaturan-tanda-tangan-wali-kelas',
+        icon: 'signature',
+        action: 'read',
+        subject: 'Administrator',
+      },
+      {
         title: 'Akses Pengguna',
         to: 'pengaturan-pengguna',
         icon: 'user-lock',
@@ -25,5 +32,19 @@ export default [
         subject: 'Administrator',
       },
     ],
+  },
+  {
+    icon: 'laptop-code',
+    to: 'changelog',
+    title: 'Daftar Perubahan',
+    subject: 'Administrator',
+    action: 'read',
+  },
+  {
+    icon: 'terminal',
+    to: 'check-update',
+    title: 'Cek Pembaharuan',
+    subject: 'Administrator',
+    action: 'read',
   },
 ]

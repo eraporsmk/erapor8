@@ -95,7 +95,7 @@ class TranskripNilai
             ->get();
 
         $siswa = PesertaDidik::whereIn('peserta_didik_id', $pesertaDidikIds)
-            ->select(['peserta_didik_id', 'sekolah_id', 'nama', 'no_induk', 'nisn', 'tempat_lahir', 'tanggal_lahir', 'jenis_kelamin', 'agama_id'])
+            ->select(['peserta_didik_id', 'sekolah_id', 'nama', 'no_induk', 'nisn', 'tempat_lahir', 'tanggal_lahir', 'jenis_kelamin', 'agama_id', 'photo'])
             ->get()->keyBy('peserta_didik_id');
         // Mapel agama hanya untuk siswa seagama (aturan e-Rapor filter_agama_siswa) — rombel memuat semua mapel agama.
         $agamaMapel = $this->agamaMapel($diharapkan->pluck('mata_pelajaran_id')->unique()->all());
@@ -274,8 +274,14 @@ class TranskripNilai
             return null;
         }
         $kop = $this->identitasSekolah($sekolahId);
-        $pdf = PDF::loadView('cetak.transkrip_nilai', ['t' => $t, 'kop' => $kop], [], [
-            'format' => $this->setelan($sekolahId)['kertas'] === 'F4' ? [215, 330] : 'A4', // F4/folio 215 × 330 mm
+        $f4 = $this->setelan($sekolahId)['kertas'] === 'F4';
+        // Pas foto (Pengaturan Umum → Pas Foto di Transkrip): null = mati; isi = ukuran & letak siap pakai.
+        $foto = FotoSiswa::tataTranskrip($sekolahId, $f4 ? 185 : 180);
+        if ($foto) {
+            $foto['path'] = FotoSiswa::pathCetak($t['siswa']);
+        }
+        $pdf = PDF::loadView('cetak.transkrip_nilai', ['t' => $t, 'kop' => $kop, 'foto' => $foto], [], [
+            'format' => $f4 ? [215, 330] : 'A4', // F4/folio 215 × 330 mm
             'margin_left' => 15,
             'margin_right' => 15,
             'margin_top' => 12,

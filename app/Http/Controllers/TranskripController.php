@@ -16,7 +16,8 @@ use Maatwebsite\Excel\Facades\Excel;
 /**
  * Transkrip Nilai (menu Admin): pilih Tahun Pelajaran → Rombel → siswa (aktif maupun alumni), cetak PDF per siswa
  * (dirakit ZIP di browser untuk satu kelas) & unduh Excel per siswa / per kelas. Data: App\Services\TranskripNilai.
- * Endpoint API (auth:sanctum) hanya untuk Administrator periode aktif; PDF/Excel mengikuti pola rute /cetak & /downloads.
+ * Endpoint API (auth:sanctum) hanya untuk Administrator periode aktif, kecuali walas() (Wali Kelas: siswa rombelnya
+ * sendiri, PDF saja); PDF/Excel mengikuti pola rute /cetak & /downloads.
  */
 class TranskripController extends Controller
 {
@@ -174,6 +175,29 @@ class TranskripController extends Controller
             ->get(['peserta_didik_id', 'nama', 'nisn', 'no_induk', 'photo'])
             ->map(fn ($pd) => $pd->only(['peserta_didik_id', 'nama', 'nisn', 'no_induk', 'photo']));
         return response()->json(['siswa' => $siswa, 'nama_rombel' => $rombel->nama]);
+    }
+
+    /**
+     * GET /api/transkrip/walas?semester_id= — Wali Kelas: rombel reguler yang ia walikan di semester itu + anggotanya,
+     * untuk unduh PDF transkrip (tanpa Excel / edit nilai). Rombel dicari dari guru_id akun yang login, bukan dari
+     * isian klien, jadi wali kelas hanya mendapat siswanya sendiri.
+     */
+    public function walas()
+    {
+        $user = request()->user();
+        $rombel = $user->guru_id ? RombonganBelajar::where('sekolah_id', $user->sekolah_id)
+            ->where('guru_id', $user->guru_id)
+            ->where('semester_id', request()->semester_id)
+            ->where('jenis_rombel', 1)
+            ->first(['rombongan_belajar_id', 'nama', 'tingkat']) : null;
+        if (!$rombel) {
+            return response()->json(['rombel' => null, 'siswa' => []]);
+        }
+        $siswa = PesertaDidik::whereIn('peserta_didik_id', $this->idAnggota($rombel->rombongan_belajar_id))
+            ->orderByRaw('LOWER(nama)')
+            ->get(['peserta_didik_id', 'nama', 'nisn', 'no_induk', 'photo'])
+            ->map(fn ($pd) => $pd->only(['peserta_didik_id', 'nama', 'nisn', 'no_induk', 'photo']));
+        return response()->json(['rombel' => $rombel->only(['rombongan_belajar_id', 'nama', 'tingkat']), 'siswa' => $siswa]);
     }
 
     public function simpan_setelan()
