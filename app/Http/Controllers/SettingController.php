@@ -6,6 +6,11 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use App\Services\PasswordBawaan;
+use App\Services\FotoSiswa;
+use App\Exports\PenggunaExport;
+use App\Exports\PenggunaWorkbook;
+use App\Models\AnggotaRombel;
+use Maatwebsite\Excel\Facades\Excel;
 use App\Services\DumpPostgres;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
@@ -38,6 +43,9 @@ class SettingController extends Controller
     }
     public function index(){
         if(request()->data == 'backup'){
+            if($tolak = $this->bukanAdminBackup()){
+                return $tolak;
+            }
             if(!Storage::disk('local')->exists($this->folder)){
                 Storage::disk('local')->makeDirectory($this->folder, 0777, true, true);
             }
@@ -80,6 +88,23 @@ class SettingController extends Controller
                 'kepala_sekolah' => ($sekolah->kepala_sekolah) ? $sekolah->kepala_sekolah->guru_id : $sekolah->guru_id,
                 'jabatan' => get_setting('jabatan', request()->sekolah_id, request()->semester_id),
                 'zona' => get_setting('zona', request()->sekolah_id),
+                // Tanda tangan: TTD kepsek di cover & TTD wali kelas di rapor bawaan MENYALA ('0' = mati)
+                'ttd_kepsek_cover' => get_setting('ttd_kepsek_cover', request()->sekolah_id) !== '0',
+                'ttd_walas_rapor' => get_setting('ttd_walas_rapor', request()->sekolah_id) !== '0',
+                // Lembar Keterangan Pindah Sekolah (rapor pelengkap): bawaan MATI
+                'pindah_ttd_kepsek' => get_setting('pindah_ttd_kepsek', request()->sekolah_id) === '1',
+                'pindah_nama_kepsek' => get_setting('pindah_nama_kepsek', request()->sekolah_id) === '1',
+                // Pas foto di cover (identitas peserta didik): tampil/tidak + ukuran & geser (mm)
+                'foto_rapor' => FotoSiswa::tampilDiRapor(request()->sekolah_id),
+                'foto_cover' => FotoSiswa::aturCover(request()->sekolah_id),
+                'foto_cover_bawaan' => FotoSiswa::COVER_BAWAAN,
+                'foto_cover_batas' => FotoSiswa::COVER_BATAS,
+                'contoh_cover' => $this->contohCover(request()->sekolah_id, request()->semester_id),
+                // Pas foto di transkrip nilai: bawaan mati
+                'transkrip_foto' => FotoSiswa::tampilDiTranskrip(request()->sekolah_id),
+                'transkrip_foto_atur' => FotoSiswa::aturTranskrip(request()->sekolah_id),
+                'transkrip_foto_bawaan' => FotoSiswa::TRANSKRIP_BAWAAN,
+                'transkrip_foto_batas' => FotoSiswa::TRANSKRIP_BATAS,
                 'data_guru' => Ptk::where(function($query) use ($jenis_ptk){
                     $query->where('sekolah_id', request()->sekolah_id);
                     $query->whereIn('jenis_ptk_id', $jenis_ptk);
@@ -289,90 +314,14 @@ class SettingController extends Controller
                 );
             }
         }
+        // TTD kepala sekolah & ukuran/margin-nya berlaku per TAHUN PELAJARAN (Ganjil & Genap sama) — lihat
+        // setting_per_tahun() di functions.php. Dulu per semester: semester Genap harus unggah & atur ulang.
         if($request->ttd_kepsek){
             $ttd_kepsek = $request->ttd_kepsek->store('images', 'public');
-            Setting::updateOrCreate(
-                [
-                    'key' => 'ttd_kepsek',
-                    'sekolah_id' => request()->sekolah_id,
-                    'semester_id' => request()->semester_aktif,
-                ],
-                [
-                    'value' => '/storage/images/'.basename($ttd_kepsek),
-                ]
-            );
+            simpan_setting_per_tahun('ttd_kepsek', $request->sekolah_id, $request->semester_aktif, '/storage/images/'.basename($ttd_kepsek));
         }
-        if($request->ttd_tinggi){
-            Setting::updateOrCreate(
-                [
-                    'key' => 'ttd_tinggi',
-                    'sekolah_id' => $request->sekolah_id,
-                    'semester_id' => request()->semester_aktif,
-                ],
-                [
-                    'value' => $request->ttd_tinggi,
-                ]
-            );
-        } else {
-            Setting::where(function($query){
-                $query->where('key', 'ttd_tinggi');
-                $query->where('semester_id', request()->semester_aktif);
-                $query->where('sekolah_id',  request()->sekolah_id);
-            })->delete();
-        }
-        if($request->ttd_lebar){
-            Setting::updateOrCreate(
-                [
-                    'key' => 'ttd_lebar',
-                    'sekolah_id' => $request->sekolah_id,
-                    'semester_id' => request()->semester_aktif,
-                ],
-                [
-                    'value' => $request->ttd_lebar,
-                ]
-            );
-        } else {
-            Setting::where(function($query){
-                $query->where('key', 'ttd_lebar');
-                $query->where('semester_id', request()->semester_aktif);
-                $query->where('sekolah_id',  request()->sekolah_id);
-            })->delete();
-        }
-        if($request->ttd_top){
-            Setting::updateOrCreate(
-                [
-                    'key' => 'ttd_top',
-                    'sekolah_id' => $request->sekolah_id,
-                    'semester_id' => request()->semester_aktif,
-                ],
-                [
-                    'value' => $request->ttd_top,
-                ]
-            );
-        } else {
-            Setting::where(function($query){
-                $query->where('key', 'ttd_top');
-                $query->where('semester_id', request()->semester_aktif);
-                $query->where('sekolah_id',  request()->sekolah_id);
-            })->delete();
-        }
-        if($request->ttd_left){
-            Setting::updateOrCreate(
-                [
-                    'key' => 'ttd_left',
-                    'sekolah_id' => $request->sekolah_id,
-                    'semester_id' => request()->semester_aktif,
-                ],
-                [
-                    'value' => $request->ttd_left,
-                ]
-            );
-        } else {
-            Setting::where(function($query){
-                $query->where('key', 'ttd_left');
-                $query->where('semester_id', request()->semester_aktif);
-                $query->where('sekolah_id',  request()->sekolah_id);
-            })->delete();
+        foreach(['ttd_tinggi', 'ttd_lebar', 'ttd_top', 'ttd_left'] as $kunci){
+            simpan_setting_per_tahun($kunci, $request->sekolah_id, $request->semester_aktif, $request->{$kunci} ?: NULL);
         }
         if($request->photo){
             $sekolah = Sekolah::find($request->sekolah_id);
@@ -391,6 +340,23 @@ class SettingController extends Controller
             $logo_sekolah = '/storage/images/'.basename($logo);
         }
         //$sekolah->guru_id = $request->kepala_sekolah;
+        // Togel tanda tangan (per sekolah, tanpa semester): '1' = tampil, '0' = tidak.
+        // ttd_kepsek_cover & ttd_walas_rapor bawaan menyala; pindah_* (Keterangan Pindah Sekolah) bawaan mati.
+        $this->simpanFotoCover($request);
+        $this->simpanFotoTranskrip($request);
+        foreach(['ttd_kepsek_cover', 'ttd_walas_rapor', 'pindah_ttd_kepsek', 'pindah_nama_kepsek'] as $kunci){
+            if($request->has($kunci)){
+                Setting::updateOrCreate(
+                    [
+                        'key' => $kunci,
+                        'sekolah_id' => $request->sekolah_id,
+                    ],
+                    [
+                        'value' => $request->boolean($kunci) ? '1' : '0',
+                    ]
+                );
+            }
+        }
         Kasek::updateOrCreate(
             [
                 'sekolah_id' => $request->sekolah_id,
@@ -420,8 +386,11 @@ class SettingController extends Controller
     }
     public function reset_setting(){
         // sekolah_id dikirim oleh setelan per sekolah (logo dinas, gambar kop) agar sekolah lain tidak ikut terhapus.
+        // Setelan per tahun (TTD kepala sekolah) + semester_id: hanya tahun pelajaran itu yang dihapus.
         Setting::where('key', request()->data)
             ->when(request()->sekolah_id, fn ($query) => $query->where('sekolah_id', request()->sekolah_id))
+            ->when(request()->semester_id && in_array(request()->data, setting_per_tahun(), true),
+                fn ($query) => $query->where('semester_id', 'like', substr(request()->semester_id, 0, 4) . '_'))
             ->delete();
     }
     /**
@@ -432,29 +401,202 @@ class SettingController extends Controller
      * pencarian dikelompokkan, dan status password bawaan dihitung di server (di-cache per hash) tanpa
      * mengirim hash password ke browser.
      */
+    /**
+     * GET api/setting/users — daftar Akses Pengguna. `jenis`: ptk (guru/TU periode aktif) | pd (siswa aktif =
+     * anggota rombel reguler semester ini, opsional `rombongan_belajar_id`); tanpa `jenis` = perilaku lama (campur).
+     * PD sengaja tidak memakai peran 'siswa': peran tercatat di periode saat akun dibuat, sehingga bisa kosong.
+     */
     public function users(){
         $periode = request()->periode_aktif;
         $team = Team::where('name', $periode)->first();
         $cari = trim((string) request()->q);
         $peran = request()->role_id;
+        $jenis = request()->jenis;
+        $sekolahId = request()->sekolah_id;
+        $semesterId = request()->semester_id ?: Semester::where('nama', $periode)->value('semester_id');
         $urut = in_array(request()->sortby, ['name', 'email', 'nuptk', 'nisn'], true) ? request()->sortby : 'name';
         $arah = strtolower((string) request()->sortbydesc) === 'desc' ? 'desc' : 'asc';
         $data = User::with(['roles' => function($query) use ($team){
             $query->wherePivot('team_id', $team?->id);
-        }])->where('sekolah_id', request()->sekolah_id)
-        ->whereHasRole(['guru', 'siswa', 'tu'], $periode)
-        ->when($peran && $peran !== 'all', fn ($query) => $query->whereHasRole($peran, $periode))
+        }])->where('sekolah_id', $sekolahId)
+        ->when($jenis === 'pd', fn ($query) => $query->whereIn('peserta_didik_id',
+            $this->anggotaAktif($sekolahId, $semesterId, request()->rombongan_belajar_id)->select('anggota_rombel.peserta_didik_id')))
+        ->when($jenis === 'ptk', fn ($query) => $query->whereHasRole(['guru', 'tu'], $periode))
+        ->when(!in_array($jenis, ['ptk', 'pd'], true), fn ($query) => $query->whereHasRole(['guru', 'siswa', 'tu'], $periode))
+        ->when($jenis !== 'pd' && $peran && $peran !== 'all', fn ($query) => $query->whereHasRole($peran, $periode))
         ->when($cari !== '', function($query) use ($cari){
             $pola = '%' . $cari . '%';
             $query->where(fn ($q) => $q->where('name', 'ILIKE', $pola)->orWhere('nuptk', 'ILIKE', $pola)
                 ->orWhere('nisn', 'ILIKE', $pola)->orWhere('email', 'ILIKE', $pola));
         })->orderBy($urut, $arah)->paginate(request()->per_page);
-        $data->getCollection()->each(function ($user) {
+        $kelas = $jenis === 'pd'
+            ? $this->anggotaAktif($sekolahId, $semesterId)->whereIn('anggota_rombel.peserta_didik_id', $data->getCollection()->pluck('peserta_didik_id'))
+                ->pluck('r.nama', 'anggota_rombel.peserta_didik_id')
+            : collect();
+        $data->getCollection()->each(function ($user) use ($kelas) {
             $user->password_bawaan = $this->passwordBawaan($user->password, $user->default_password);
+            $user->kelas = $kelas[$user->peserta_didik_id] ?? null;
             $user->makeHidden('password');
         });
         $roles = Role::whereNotIn('id', [1,2,6])->get();
-        return response()->json(['status' => 'success', 'data' => $data, 'roles' => $roles]);
+        $hasil = ['status' => 'success', 'data' => $data, 'roles' => $roles];
+        if (in_array($jenis, ['ptk', 'pd'], true)) {
+            // Ringkasan untuk tab & pilihan rombel (ringan: 3 query agregat)
+            $aktif = $this->anggotaAktif($sekolahId, $semesterId);
+            $berakun = User::where('sekolah_id', $sekolahId)->whereIn('peserta_didik_id', (clone $aktif)->select('anggota_rombel.peserta_didik_id'));
+            $hasil['ringkasan'] = [
+                'ptk' => User::where('sekolah_id', $sekolahId)->whereHasRole(['guru', 'tu'], $periode)->count(),
+                'pd' => $berakun->count(),
+                'pd_aktif' => (clone $aktif)->distinct()->count('anggota_rombel.peserta_didik_id'),
+            ];
+            $hasil['rombel'] = RombonganBelajar::where('sekolah_id', $sekolahId)->where('semester_id', $semesterId)
+                ->where('jenis_rombel', 1)->withCount('anggota_rombel')->orderBy('tingkat')->orderBy('nama')
+                ->get(['rombongan_belajar_id', 'nama', 'tingkat'])
+                ->map(fn ($r) => ['value' => $r->rombongan_belajar_id, 'nama' => $r->nama, 'title' => $r->nama . ' (' . $r->anggota_rombel_count . ' siswa)']);
+        }
+        return response()->json($hasil);
+    }
+    /**
+     * POST api/setting/foto-cover — simpan ukuran/geser pas foto (+ tampil/tidak) cover dan/atau transkrip saja, dipakai
+     * tombol "Simpan & Pratinjau PDF" di Pengaturan Umum (tombol Simpan utama juga menyimpannya lewat update()).
+     */
+    public function foto_cover(Request $request){
+        $semester = Semester::find($request->semester_id);
+        if(!$semester || !$request->user()->hasRole('admin', $semester->nama)){
+            return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Hanya Administrator yang boleh mengubah pengaturan ini.'], 403);
+        }
+        return response()->json([
+            'color' => 'success', 'title' => 'Berhasil!', 'text' => 'Ukuran & posisi pas foto disimpan.',
+            'foto_cover' => $this->simpanFotoCover($request),
+            'transkrip_foto_atur' => $this->simpanFotoTranskrip($request),
+        ]);
+    }
+    /** Simpan setting foto_cover (JSON mm, dirapikan ke batas) & foto_rapor bila dikirim. Mengembalikan nilai tersimpan. */
+    private function simpanFotoCover(Request $request): ?array
+    {
+        return $this->simpanFoto($request, 'foto_rapor', 'foto_cover', [FotoSiswa::class, 'rapikanCover']);
+    }
+    /** Sama untuk transkrip nilai: transkrip_foto (tampil/tidak) & transkrip_foto_atur (JSON mm). */
+    private function simpanFotoTranskrip(Request $request): ?array
+    {
+        return $this->simpanFoto($request, 'transkrip_foto', 'transkrip_foto_atur', [FotoSiswa::class, 'rapikanTranskrip']);
+    }
+    private function simpanFoto(Request $request, string $kunciTampil, string $kunciAtur, callable $rapikan): ?array
+    {
+        if($request->has($kunciTampil)){
+            Setting::updateOrCreate(['key' => $kunciTampil, 'sekolah_id' => $request->sekolah_id], ['value' => $request->boolean($kunciTampil) ? '1' : '0']);
+        }
+        if(!$request->filled($kunciAtur)){
+            return null;
+        }
+        $isi = $request->{$kunciAtur};
+        $isi = is_array($isi) ? $isi : json_decode((string) $isi, true);
+        $atur = $rapikan(is_array($isi) ? $isi : []);
+        Setting::updateOrCreate(['key' => $kunciAtur, 'sekolah_id' => $request->sekolah_id], ['value' => json_encode($atur)]);
+        return $atur;
+    }
+    /** Siswa contoh untuk pratinjau cover: utamakan yang sudah berfoto. */
+    private function contohCover(?string $sekolahId, ?string $semesterId): ?array
+    {
+        $contoh = $this->anggotaAktif($sekolahId, $semesterId)
+            ->join('peserta_didik as p', 'p.peserta_didik_id', '=', 'anggota_rombel.peserta_didik_id')
+            ->orderByRaw("CASE WHEN p.photo IS NULL OR p.photo = '' THEN 1 ELSE 0 END")->orderBy('r.tingkat', 'desc')->orderBy('p.nama')
+            ->first(['p.peserta_didik_id', 'p.nama', 'r.nama as kelas']);
+        return $contoh ? ['peserta_didik_id' => $contoh->peserta_didik_id, 'nama' => $contoh->nama, 'kelas' => $contoh->kelas] : null;
+    }
+    /** Anggota rombel reguler (jenis 1) semester ini di sekolah ini; alias tabel rombel = r. */
+    private function anggotaAktif(?string $sekolahId, ?string $semesterId, ?string $rombelId = null)
+    {
+        return AnggotaRombel::join('rombongan_belajar as r', 'r.rombongan_belajar_id', '=', 'anggota_rombel.rombongan_belajar_id')
+            ->where('anggota_rombel.semester_id', $semesterId)->where('r.jenis_rombel', 1)
+            ->where('r.sekolah_id', $sekolahId)->whereNull('r.deleted_at')
+            ->when($rombelId, fn ($q) => $q->where('r.rombongan_belajar_id', $rombelId));
+    }
+    /**
+     * GET api/setting/unduh-pengguna?data=ptk|pd[&rombongan_belajar_id=] — Excel akun pengguna sekolah admin
+     * (pengganti /downloads/pengguna yang dulu terbuka tanpa login padahal berisi password).
+     * PD: satu rombel = satu berkas kecil; tanpa rombel = satu berkas, satu sheet per rombel.
+     * Password tampil hanya bila masih password bawaan (PasswordBawaan, ber-cache;
+     * isi cache akun lama: `php artisan pengguna:cek-password-bawaan`).
+     */
+    public function unduh_pengguna(){
+        $semester = Semester::find(request()->semester_id);
+        $admin = request()->user();
+        if(!$semester || !$admin->hasRole('admin', $semester->nama)){
+            return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Hanya Administrator yang boleh mengunduh daftar pengguna.'], 403);
+        }
+        @set_time_limit(300);
+        $sekolah = Sekolah::find($admin->sekolah_id);
+        $namaSekolah = $sekolah->nama ?? 'Sekolah';
+        $subjudul = $namaSekolah . ' · Tahun Pelajaran ' . $semester->nama;
+        $kolomUser = ['user_id', 'name', 'email', 'nuptk', 'nisn', 'password', 'default_password', 'guru_id', 'peserta_didik_id'];
+        $status = function ($user) {
+            if (!$user) {
+                return ['', 'Belum punya akun (Generate Akun PD)'];
+            }
+            if (!$user->default_password) {
+                return ['', 'Belum ada password bawaan'];
+            }
+            return PasswordBawaan::cek($user->password, $user->default_password)
+                ? [$user->default_password, 'Password bawaan']
+                : ['', 'Sudah diganti pengguna'];
+        };
+        $catatan = 'Password hanya ditampilkan untuk akun yang belum mengganti password bawaan. Akun "Sudah diganti pengguna" '
+            . 'dapat direset dari Pengaturan → Akses Pengguna. Simpan berkas ini dengan aman karena berisi password.';
+        $berkas = fn (string $bagian) => str_replace(['/', '\\'], '-', "Akun {$bagian} - {$namaSekolah} - {$semester->nama}") . '.xlsx';
+
+        if (request()->data !== 'pd') {
+            $users = User::where('sekolah_id', $admin->sekolah_id)->whereHasRole(['guru', 'tu'], $semester->nama)->get($kolomUser);
+            $tu = User::where('sekolah_id', $admin->sekolah_id)->whereHasRole('tu', $semester->nama)->pluck('user_id')->flip();
+            $wali = RombonganBelajar::where('sekolah_id', $admin->sekolah_id)->where('semester_id', $semester->semester_id)
+                ->where('jenis_rombel', 1)->whereNotNull('guru_id')->orderBy('nama')->get(['guru_id', 'nama'])
+                ->groupBy('guru_id')->map(fn ($r) => $r->pluck('nama')->implode(', '));
+            $baris = $users->sortBy(fn ($u) => mb_strtolower($u->name))->map(function ($u) use ($tu, $wali, $status) {
+                [$password, $ket] = $status($u);
+                $peran = isset($tu[$u->user_id]) ? 'Tenaga Kependidikan' : 'Guru';
+                if ($u->guru_id && isset($wali[$u->guru_id])) {
+                    $peran .= ' · Wali Kelas ' . $wali[$u->guru_id];
+                }
+                return [$u->name, $u->nuptk, $peran, $u->email, $password, $ket];
+            })->values()->all();
+            $bawaan = collect($baris)->filter(fn ($r) => $r[4] !== '')->count();
+            Log::info('Unduh akun pengguna', ['admin' => $admin->email, 'jenis' => 'PTK', 'jumlah' => count($baris)]);
+            return Excel::download(new PenggunaExport('DAFTAR AKUN PTK', $subjudul, [
+                ['label' => 'Nama', 'lebar' => 36], ['label' => 'NUPTK', 'lebar' => 20], ['label' => 'Peran', 'lebar' => 28],
+                ['label' => 'Username / Email', 'lebar' => 34], ['label' => 'Password', 'lebar' => 16], ['label' => 'Keterangan', 'lebar' => 34],
+            ], $baris, $catatan, 4, count($baris) . ' PTK · ' . $bawaan . ' masih memakai password bawaan', 'Akun PTK'), $berkas('PTK'));
+        }
+
+        // PD = siswa aktif (anggota rombel reguler semester ini), termasuk yang belum punya akun.
+        $siswa = $this->anggotaAktif($admin->sekolah_id, $semester->semester_id, request()->rombongan_belajar_id)
+            ->join('peserta_didik as p', 'p.peserta_didik_id', '=', 'anggota_rombel.peserta_didik_id')
+            ->get(['anggota_rombel.peserta_didik_id', 'r.nama as kelas', 'r.tingkat', 'p.nama', 'p.no_induk', 'p.nisn'])
+            ->unique('peserta_didik_id');
+        if ($siswa->isEmpty()) {
+            return response()->json(['color' => 'warning', 'title' => 'Kosong', 'text' => 'Tidak ada siswa aktif pada pilihan ini.'], 404);
+        }
+        $akun = User::where('sekolah_id', $admin->sekolah_id)->whereIn('peserta_didik_id', $siswa->pluck('peserta_didik_id')->all())
+            ->get($kolomUser)->keyBy('peserta_didik_id');
+        $kolom = [
+            ['label' => 'Nama', 'lebar' => 36], ['label' => 'NISN', 'lebar' => 14], ['label' => 'NIS', 'lebar' => 12],
+            ['label' => 'Username / Email', 'lebar' => 32], ['label' => 'Password', 'lebar' => 14], ['label' => 'Keterangan', 'lebar' => 34],
+        ];
+        $lembar = $siswa->sortBy(fn ($k) => [(int) $k->tingkat, $k->kelas, mb_strtolower($k->nama)])->groupBy('kelas')
+            ->map(function ($anggota, $kelas) use ($akun, $status, $kolom, $subjudul, $catatan) {
+                $baris = $anggota->map(function ($k) use ($akun, $status) {
+                    $u = $akun[$k->peserta_didik_id] ?? null;
+                    [$password, $ket] = $status($u);
+                    return [$k->nama, $k->nisn ?: $u?->nisn, $k->no_induk, $u?->email, $password, $ket];
+                })->values()->all();
+                $berakun = collect($baris)->filter(fn ($r) => $r[3])->count();
+                $ringkasan = count($baris) . ' siswa · ' . $berakun . ' punya akun'
+                    . (count($baris) > $berakun ? ' · ' . (count($baris) - $berakun) . ' belum punya akun' : '');
+                return new PenggunaExport('DAFTAR AKUN PESERTA DIDIK — KELAS ' . $kelas, $subjudul, $kolom, $baris, $catatan, 4, $ringkasan, $kelas);
+            })->values()->all();
+        Log::info('Unduh akun pengguna', ['admin' => $admin->email, 'jenis' => 'PD', 'rombel' => count($lembar), 'jumlah' => $siswa->count()]);
+        return count($lembar) === 1
+            ? Excel::download($lembar[0], $berkas('PD - ' . $siswa->first()->kelas))
+            : Excel::download(new PenggunaWorkbook($lembar), $berkas('PD - Semua Rombel'));
     }
     /** Lihat App\Services\PasswordBawaan (dipakai juga /referensi/peserta-didik). */
     private function passwordBawaan(?string $hash, ?string $bawaan): bool {
@@ -525,12 +667,14 @@ class SettingController extends Controller
             ], 422);
         }
         $password = request()->password;
+        $hash = bcrypt($password);
+        PasswordBawaan::ingat($hash, $password, true);
         $jumlah = User::where('sekolah_id', $admin->sekolah_id)
             ->whereNotNull('guru_id')
             ->where('user_id', '<>', $admin->user_id)
             ->whereHasRole(['guru', 'tu'], $semester->nama)
             ->update([
-                'password' => bcrypt($password),
+                'password' => $hash,
                 'password_dapo' => md5($password),
                 'default_password' => $password,
             ]);
@@ -584,6 +728,7 @@ class SettingController extends Controller
             }
             $user->password = bcrypt($user->default_password);
             $update = $user->save();
+            PasswordBawaan::ingat($user->password, $user->default_password, true);
         }
         if($update){
             $data = [
@@ -668,6 +813,7 @@ class SettingController extends Controller
 						'guru_id'	=> $d->guru_id,
 						'default_password' => $new_password,
                     ]);
+                    PasswordBawaan::ingat($user->password, $new_password, true);
                 }
                 $user->removeRoles($all_role, request()->periode_aktif);
                 if($jenis_tu->contains($d->jenis_ptk_id)){
@@ -768,6 +914,7 @@ class SettingController extends Controller
 						'peserta_didik_id'	=> $d->peserta_didik_id,
 						'default_password' => $new_password,
                     ]);
+                    PasswordBawaan::ingat($user->password, $new_password, true);
                 } elseif(!$user->email){
                     $user_email = $this->check_email($d, 'peserta_didik_id');
                     $user->email = $user_email;
@@ -881,6 +1028,9 @@ class SettingController extends Controller
      *    dump SQL lengkap murni PHP, ZIP berformat sama sehingga tampil di daftar backup yang sama.
      */
     public function proses_backup(){
+        if($tolak = $this->bukanAdminBackup()){
+            return $tolak;
+        }
         Storage::deleteDirectory('app/backup-temp');
         $catatan = [];
         if(function_exists('proc_open')){
@@ -922,6 +1072,9 @@ class SettingController extends Controller
         }
     }
     public function upload_restore(){
+        if($tolak = $this->bukanAdminBackup()){
+            return $tolak;
+        }
         request()->validate(
             [
                 'zip_file' => 'required|mimes:zip',
@@ -940,8 +1093,46 @@ class SettingController extends Controller
         ];
         Artisan::call('backup:restore', $options);
     }
+    /**
+     * Berkas backup database berisi SELURUH data sekolah (termasuk hash password). Semua jalur backup kini hanya
+     * untuk Administrator; dulu rute web /downloads/backup/{folder}/{filename} bisa dibuka TANPA LOGIN dan
+     * hapus-file bisa menghapus berkas apa pun di storage oleh pengguna mana pun yang login.
+     */
+    private function bukanAdminBackup()
+    {
+        $semester = Semester::find(request()->semester_id) ?? Semester::where('periode_aktif', 1)->first();
+        if(!$semester || !request()->user()?->hasRole('admin', $semester->nama)){
+            return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Hanya Administrator yang boleh mengelola backup database.'], 403);
+        }
+        return null;
+    }
+    /** Path berkas backup yang sah (hanya nama berkas .zip di folder backup aplikasi), atau null. */
+    private function berkasBackup(?string $nama): ?string
+    {
+        $nama = basename((string) $nama);
+        if(!preg_match('/^[\w.\-]+\.zip$/i', $nama)){
+            return null;
+        }
+        $path = $this->folder . '/' . $nama;
+        return Storage::disk('local')->exists($path) ? $path : null;
+    }
+    /** GET api/setting/unduh-backup/{file} — unduh berkas backup (Admin). */
+    public function unduh_backup($file){
+        if($tolak = $this->bukanAdminBackup()){
+            return $tolak;
+        }
+        if(!$path = $this->berkasBackup($file)){
+            return response()->json(['color' => 'error', 'title' => 'Gagal!', 'text' => 'Berkas backup tidak ditemukan.'], 404);
+        }
+        Log::info('Unduh backup database', ['admin' => request()->user()->email, 'berkas' => $path]);
+        return Storage::disk('local')->download($path);
+    }
     public function hapus_file(){
-        if(Storage::disk('local')->delete(request()->zip_file)){
+        if($tolak = $this->bukanAdminBackup()){
+            return $tolak;
+        }
+        $path = $this->berkasBackup(request()->zip_file);
+        if($path && Storage::disk('local')->delete($path)){
             $data = [
                 'color' => 'success',
                 'title' => 'Berhasil!',

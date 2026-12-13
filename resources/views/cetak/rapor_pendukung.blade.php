@@ -75,8 +75,19 @@
                 <td></td>
                 <td>
                     ______,_______________________________<br />Kepala
-                    Sekolah<br /><br /><br /><br />________________________________<br />
-                    NIP. <br /><br />
+                    Sekolah<br />
+                    {{-- TTD & nama/NIP kepala sekolah hanya bila togel di Pengaturan Umum menyala (CetakController::kepsekPindahSekolah) --}}
+                    @if ($ttd_kepsek)
+                        <img src="{{ $ttd_kepsek['path'] }}" style="height:15mm; width:auto;"><br />
+                    @else
+                        <br /><br /><br />
+                    @endif
+                    @if ($kepsek)
+                        <strong><u>{{ $kepsek->nama_lengkap }}</u></strong><br />
+                    @else
+                        ________________________________<br />
+                    @endif
+                    NIP. {{ $kepsek?->nip }}<br /><br />
                     OrangTua/Wali<br /><br /><br /><br />_______________________
                 </td>
             </tr>
@@ -97,7 +108,7 @@
         <tbody>
             <?php for($i=0;$i<=3;$i++){?>
             <tr>
-                <td class="text-center">
+                <td class="text-center" width="10%">
                     <p>1</p><br />
                     <p>2</p><br />
                     <p>3</p><br />
@@ -106,7 +117,7 @@
                     <p>&nbsp;</p><br />
                     <p>5</p>
                 </td>
-                <td>
+                <td width="22%">
                     <p>Nama Peserta Didik</p><br />
                     <p>Nomor Induk </p><br />
                     <p>Nama Sekolah</p><br />
@@ -115,7 +126,7 @@
                     <p>b. Di Kelas</p><br />
                     <p>Tahun Pelajaran</p><br />
                 </td>
-                <td>
+                <td width="32%">
                     <p>______________________________________</p><br />
                     <p>______________________________________</p><br />
                     <p>______________________________________</p><br />
@@ -124,10 +135,20 @@
                     <p>______________________________________</p><br />
                     <p>______________________________________</p><br />
                 </td>
-                <td>
-                    ______,_______________________________<br />Kepala Sekolah<br /><br /><br /><br /><br /><br />
-                    ________________________________<br />
-                    NIP. <br />
+                {{-- lebar dikunci: nama kepsek yang panjang (togel Pengaturan Umum) tak boleh melebarkan kolom ini --}}
+                <td width="36%">
+                    ______,_______________________________<br />Kepala Sekolah<br />
+                    @if ($ttd_kepsek)
+                        <br /><img src="{{ $ttd_kepsek['path'] }}" style="height:15mm; width:auto;"><br />
+                    @else
+                        <br /><br /><br /><br /><br />
+                    @endif
+                    @if ($kepsek)
+                        <strong><u>{{ $kepsek->nama_lengkap }}</u></strong><br />
+                    @else
+                        ________________________________<br />
+                    @endif
+                    NIP. {{ $kepsek?->nip }}<br />
                 </td>
             </tr>
             <?php } ?>

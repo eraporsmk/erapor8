@@ -27,17 +27,40 @@ use App\Models\Mou;
 use App\Models\Dudi;
 use Carbon\Carbon;
 
+/**
+ * Setelan yang berlaku per TAHUN PELAJARAN, bukan per semester: scan TTD kepala sekolah beserta ukuran & margin.
+ * Semester Ganjil & Genap memakai baris yang sama, jadi semester Genap tidak perlu mengunggah ulang.
+ * semester_id = tahun (4 digit) + 1/2, mis. 20261 & 20262 = 2026/2027.
+ */
+function setting_per_tahun(): array {
+    return ['ttd_kepsek', 'ttd_tinggi', 'ttd_lebar', 'ttd_top', 'ttd_left'];
+}
 function get_setting($key, $sekolah_id = NULL, $semester_id = NULL){
-    $data = Setting::where(function($query) use ($key, $sekolah_id, $semester_id){
+    $perTahun = $semester_id && in_array($key, setting_per_tahun(), true);
+    $data = Setting::where(function($query) use ($key, $sekolah_id, $semester_id, $perTahun){
         $query->where('key', $key);
         if($sekolah_id){
             $query->where('sekolah_id', $sekolah_id);
         }
-        if($semester_id){
+        if($perTahun){
+            $query->where('semester_id', 'like', substr($semester_id, 0, 4) . '_');
+        } elseif($semester_id){
             $query->where('semester_id', $semester_id);
         }
-    })->first();
+    })
+    // Per tahun: utamakan baris semester itu sendiri (data lama yang terlanjur beda per semester tetap dicetak sama),
+    // lalu baris semester lain di tahun yang sama.
+    ->when($perTahun, fn ($query) => $query->orderByRaw('CASE WHEN semester_id = ? THEN 0 ELSE 1 END', [$semester_id]))
+    ->first();
     return ($data) ? $data->value : NULL;
+}
+/** Simpan setelan per tahun pelajaran (lihat setting_per_tahun): satu baris per tahun; nilai kosong = hapus. */
+function simpan_setting_per_tahun(string $key, $sekolah_id, $semester_id, $value): void {
+    Setting::where('key', $key)->where('sekolah_id', $sekolah_id)
+        ->where('semester_id', 'like', substr($semester_id, 0, 4) . '_')->delete();
+    if($value !== NULL && $value !== ''){
+        Setting::create(['key' => $key, 'sekolah_id' => $sekolah_id, 'semester_id' => $semester_id, 'value' => $value]);
+    }
 }
 function semester_id(){
     return Semester::where('periode_aktif', 1)->first()?->semester_id;
