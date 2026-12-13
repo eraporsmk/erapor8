@@ -81,4 +81,35 @@ export default [
       },
     ]
   },
+  {
+    // Admin saja: Cetak Rapor kelas mana pun (isi sama dengan Wali Kelas → Cetak Rapor, termasuk ZIP)
+    title: 'Cetak Rapor Kelas',
+    to: 'cetak-rapor-kelas',
+    icon: { icon: 'tabler-printer' },
+    action: 'read',
+    subject: 'Administrator',
+  },
+  {
+    // Admin saja: transkrip Kelas X–XII (siswa aktif & alumni)
+    title: 'Transkrip Nilai',
+    icon: { icon: 'tabler-certificate' },
+    action: 'read',
+    subject: 'Administrator',
+    children: [
+      {
+        title: 'Semua Kelas',
+        to: 'transkrip-nilai',
+        icon: { icon: 'tabler-hand-finger-right' },
+        action: 'read',
+        subject: 'Administrator',
+      },
+      {
+        title: 'Kelas XII',
+        to: 'transkrip-nilai-kelas-xii',
+        icon: { icon: 'tabler-hand-finger-right' },
+        action: 'read',
+        subject: 'Administrator',
+      },
+    ],
+  },
 ]

@@ -78,7 +78,7 @@ class CetakController extends Controller
 			'catatan_walas' => function($query){
 				$query->where('semester_id', request()->route('semester_id'));
 			},
-		])->find(request()->route('peserta_didik_id'));
+		])->find(request()->route('peserta_didik_id')) ?? abort(response('Siswa tidak ditemukan (mungkin sudah keluar / dihapus saat sinkron Dapodik).', 404));
 		$params = [
 			'pd' => $pd,
 		];
@@ -374,7 +374,7 @@ class CetakController extends Controller
 					$query->where('jenis_rombel', 1);
 				});
 			}
-		])->find(request()->route('peserta_didik_id'));
+		])->find(request()->route('peserta_didik_id')) ?? abort(response('Siswa tidak ditemukan (mungkin sudah keluar / dihapus saat sinkron Dapodik).', 404));
 		$params = [
 			'pd' => $pd,
 		];
@@ -422,7 +422,7 @@ class CetakController extends Controller
 			'absensi_pkl' => function($query){
 				$query->where('pkl_id', request()->route('pkl_id'));
 			}
-		])->find(request()->route('peserta_didik_id'));
+		])->find(request()->route('peserta_didik_id')) ?? abort(response('Siswa tidak ditemukan (mungkin sudah keluar / dihapus saat sinkron Dapodik).', 404));
         $data = [
         	'pd' => $pd,
         ];
@@ -474,7 +474,7 @@ class CetakController extends Controller
 			'kenaikan' => function($query){
 				$query->where('semester_id', request()->route('semester_id'));
 			},
-		])->find(request()->route('peserta_didik_id'));
+		])->find(request()->route('peserta_didik_id')) ?? abort(response('Siswa tidak ditemukan (mungkin sudah keluar / dihapus saat sinkron Dapodik).', 404));
 		$pembelajaran = Pembelajaran::where(function($query){
 			$query->whereNull('induk_pembelajaran_id');
 			$query->whereNotNull('kelompok_id');

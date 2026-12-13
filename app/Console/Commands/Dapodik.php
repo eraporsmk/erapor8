@@ -561,7 +561,7 @@ class Dapodik extends Command
             $jurusan = Jurusan::find($data->jurusan_sp->jurusan_id);
             $jurusan_sp = JurusanSp::find($data->jurusan_sp_id);
         }
-        RombonganBelajar::withTrashed()->updateOrCreate(
+        $rombel = RombonganBelajar::withTrashed()->updateOrCreate(
             [
                 'rombongan_belajar_id' => $data->rombongan_belajar_id,
             ],
@@ -582,6 +582,10 @@ class Dapodik extends Command
                 'last_sync' => Carbon::now()->subDays(30),
             ]
         );
+        // Rombel dihapus & dibuat ulang di Dapodik (ID baru) → singkirkan baris lama bernama sama (helper functions.php).
+        if(!$soft_delete){
+            hapus_rombel_ganda($rombel);
+        }
         /*$guru = Ptk::withTrashed()->find($data->ptk_id);
         if($guru){
             $jurusan = NULL;

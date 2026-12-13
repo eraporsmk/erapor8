@@ -308,6 +308,12 @@ const onFileChange = async (val) => {
       let getData = response._data;
       uploading.value = false
       form.value.template_excel = null
+      // Berkas tidak sesuai template → server mengirim pesan (dulu 500 dan halaman diam saja).
+      if (!getData || getData.color === 'error' || !Array.isArray(getData.data_nilai)) {
+        notif.value = getData?.text ? getData : { color: 'error', title: 'Gagal!', text: 'Berkas tidak bisa dibaca. Unduh template lalu unggah lagi.' }
+        isNotifVisible.value = true
+        return
+      }
       getData.data_nilai.forEach((item) => {
         if (defaultForm.opsi == 'sumatif-lingkup-materi') {
           item.nilai.forEach((a) => {

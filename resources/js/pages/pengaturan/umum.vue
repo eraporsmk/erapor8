@@ -20,6 +20,8 @@ const form = ref({
   token_dapodik: undefined,
   photo: undefined,
   bg_login: undefined,
+  logo_dinas: undefined,
+  kop_gambar: undefined,
   ttd_kepsek: undefined,
   ttd_tinggi: undefined,
   ttd_lebar: undefined,
@@ -41,6 +43,9 @@ const notif = ref({
 })
 const bgLogin = ref()
 const tddKepsek = ref()
+// Kop Transkrip Nilai: logo dinas (kiri kop otomatis) & gambar kop jadi (dipakai utuh bila ada)
+const logoDinas = ref()
+const kopGambar = ref()
 const fetchData = async () => {
   try {
     const response = await useApi(createUrl('/setting', {
@@ -55,6 +60,8 @@ const fetchData = async () => {
     data_rombel.value = getData.data_rombel
     bgLogin.value = getData.bg_login
     tddKepsek.value = getData.ttd_kepsek
+    logoDinas.value = getData.logo_dinas
+    kopGambar.value = getData.kop_gambar
     form.value.semester_id = getData.semester_id;
     form.value.tanggal_rapor = getData.tanggal_rapor
     form.value.tanggal_rapor_kelas_akhir = getData.tanggal_rapor_kelas_akhir
@@ -101,6 +108,8 @@ const errors = ref({
   zona: undefined,
   photo: undefined,
   bg_login: undefined,
+  logo_dinas: undefined,
+  kop_gambar: undefined,
   ttd_kepsek: undefined,
   ttd_lebar: undefined,
   ttd_tinggi: undefined,
@@ -111,6 +120,8 @@ const submitForm = async () => {
   const dataForm = new FormData();
   dataForm.append('photo', (form.value.photo) ? form.value.photo : '');
   dataForm.append('bg_login', (form.value.bg_login) ? form.value.bg_login : '');
+  dataForm.append('logo_dinas', (form.value.logo_dinas) ? form.value.logo_dinas : '');
+  dataForm.append('kop_gambar', (form.value.kop_gambar) ? form.value.kop_gambar : '');
   dataForm.append('ttd_kepsek', (form.value.ttd_kepsek) ? form.value.ttd_kepsek : '');
   dataForm.append('ttd_lebar', (form.value.ttd_lebar) ? form.value.ttd_lebar : '');
   dataForm.append('ttd_tinggi', (form.value.ttd_tinggi) ? form.value.ttd_tinggi : '');
@@ -150,17 +161,20 @@ const confirmAlert = () => {
   fetchData()
   form.value.photo = null
   form.value.bg_login = null
+  form.value.logo_dinas = null
+  form.value.kop_gambar = null
 }
 const dateConfig = ref({
   locale: Indonesian,
   altFormat: "j F Y",
   altInput: true,
 });
-const resetSetting = async (data) => {
+const resetSetting = async (data, perSekolah = false) => {
   await $api('/setting/reset-setting', {
     method: 'POST',
     body: {
       data: data,
+      ...(perSekolah ? { sekolah_id: $user.sekolah_id } : {}),
     },
     onResponse() {
       fetchData()
@@ -271,6 +285,29 @@ const resetSetting = async (data) => {
                   </VFileInput>
                   <VFileInput id="bg_login" v-model="form.bg_login" :error-messages="errors.bg_login" accept="image/*"
                     label="Unggah Kustom Background" v-else />
+                </VCol>
+                <VCol cols="12">
+                  <h6 class="text-h6 mb-1">Kop Transkrip Nilai</h6>
+                  <p class="text-body-2 mb-3">
+                    Tanpa Gambar Kop, kop dibuat otomatis: Logo Dinas (kiri) &middot; PEMERINTAH PROVINSI &middot;
+                    DINAS PENDIDIKAN &middot; nama &amp; alamat sekolah &middot; Logo Sekolah (kanan).
+                  </p>
+                  <VImg v-if="logoDinas" alt="Logo Dinas" :src="logoDinas" max-height="90" class="mb-2" />
+                  <VFileInput v-model="form.logo_dinas" :error-messages="errors.logo_dinas" accept="image/*"
+                    label="Unggah Logo Dinas (kosong = logo Tut Wuri)">
+                    <template v-if="logoDinas" #append>
+                      <VIcon icon="tabler-trash" color="error" size="26" @click="resetSetting('logo_dinas', true)" />
+                    </template>
+                  </VFileInput>
+                </VCol>
+                <VCol cols="12">
+                  <VImg v-if="kopGambar" alt="Gambar Kop" :src="kopGambar" class="mb-2" />
+                  <VFileInput v-model="form.kop_gambar" :error-messages="errors.kop_gambar" accept="image/*"
+                    label="Unggah Gambar Kop (opsional, ±2000 × 300 px)">
+                    <template v-if="kopGambar" #append>
+                      <VIcon icon="tabler-trash" color="error" size="26" @click="resetSetting('kop_gambar', true)" />
+                    </template>
+                  </VFileInput>
                 </VCol>
               </VRow>
             </VCol>

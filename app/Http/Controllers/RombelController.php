@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use App\Models\RombonganBelajar;
 use App\Models\Pembelajaran;
@@ -11,6 +12,10 @@ use App\Models\AnggotaRombel;
 use App\Models\Kelompok;
 use App\Models\Ptk;
 use App\Models\AnggotaAktPd;
+use App\Models\NilaiAkhir;
+use App\Models\NilaiSumatif;
+use App\Models\Semester;
+use Illuminate\Support\Facades\Log;
 
 class RombelController extends Controller
 {
@@ -111,14 +116,95 @@ class RombelController extends Controller
             'no_urut' => NULL
         ]);
     }
-    public function anggota_rombel(){
+    /**
+     * Hapus rombel MATPEL PILIHAN (jenis_rombel 16) — mis. rombel ganda karena dibuat ulang di Dapodik.
+     * Hanya Administrator periode aktif, rombel sekolahnya sendiri, dan DITOLAK bila sudah ada nilai
+     * (nilai akhir / sumatif) supaya nilai guru tidak ikut hilang. Soft delete: bila rombel masih ada di
+     * Dapodik, sinkron berikutnya memunculkannya lagi.
+     */
+    public function hapus(){
+        $semester = Semester::find(request()->semester_id);
+        $admin = request()->user();
+        if(!$semester || !$admin->hasRole('admin', $semester->nama)){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Hanya Administrator yang boleh menghapus rombel.',
+            ], 403);
+        }
+        $rombel = RombonganBelajar::where('rombongan_belajar_id', request()->rombongan_belajar_id)
+            ->where('sekolah_id', $admin->sekolah_id)
+            ->first();
+        if(!$rombel){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Rombel tidak ditemukan.',
+            ], 404);
+        }
+        if((int) $rombel->jenis_rombel !== 16){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Hanya rombel Matpel Pilihan yang bisa dihapus dari sini.',
+            ], 422);
+        }
+        $pembelajaranId = Pembelajaran::where('rombongan_belajar_id', $rombel->rombongan_belajar_id)->pluck('pembelajaran_id');
+        $adaNilai = $pembelajaranId->isNotEmpty() && (
+            NilaiAkhir::whereIn('pembelajaran_id', $pembelajaranId)->exists()
+            || NilaiSumatif::whereIn('pembelajaran_id', $pembelajaranId)->exists()
+        );
+        if($adaNilai){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Rombel '.$rombel->nama.' sudah memiliki nilai, tidak bisa dihapus.',
+            ], 422);
+        }
+        $rombel->delete();
+        Log::info('Rombel matpel pilihan dihapus', [
+            'admin' => $admin->email,
+            'rombel' => $rombel->rombongan_belajar_id,
+            'nama' => $rombel->nama,
+            'semester_id' => $rombel->semester_id,
+        ]);
         return response()->json([
-            'data' => PesertaDidik::with(['agama'])->withWhereHas('anggota_rombel', function($query){
-                $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
-            })->orderByRaw('LOWER(nama) ASC')->get(),
-            'rombel' => RombonganBelajar::find(request()->rombongan_belajar_id),
+            'color' => 'success',
+            'title' => 'Berhasil!',
+            'text' => 'Rombel '.$rombel->nama.' berhasil dihapus.',
         ]);
     }
+    /**
+     * Daftar anggota sebuah rombel. Untuk rombel selain reguler (mis. Matpel Pilihan, yang berisi siswa dari
+     * banyak kelas) tiap siswa diberi `kelas` = rombel reguler-nya di semester yang sama, lalu diurutkan per
+     * kelas → nama, supaya admin tahu siswa itu berasal dari XII AKL 1, XII BD, dst.
+     */
+    public function anggota_rombel(){
+        $rombel = RombonganBelajar::find(request()->rombongan_belajar_id);
+        $data = PesertaDidik::with(['agama'])->withWhereHas('anggota_rombel', function($query){
+            $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
+        })->when($rombel, function($query) use ($rombel){
+            // Kolom Rombel di dialog anggota (semua jenis rombel): rombel reguler siswa di semester yang sama.
+            $query->with(['kelas' => function($query) use ($rombel){
+                $query->where('rombongan_belajar.semester_id', $rombel->semester_id);
+                $query->where('rombongan_belajar.jenis_rombel', 1);
+            }]);
+        })->orderByRaw('LOWER(nama) ASC')->get();
+        if($rombel && (int) $rombel->jenis_rombel !== 1){
+            $data = $data->sort(function($a, $b){
+                return strnatcasecmp($a->kelas?->nama ?? '~', $b->kelas?->nama ?? '~') ?: strnatcasecmp($a->nama, $b->nama);
+            })->values();
+        }
+        return response()->json([
+            'data' => $data,
+            'rombel' => $rombel,
+        ]);
+    }
+    /**
+     * Keluarkan anggota rombel. `anggota_rombel_id` boleh satu ID atau array (pilihan centang).
+     * Hanya baris anggota_rombel di rombel itu yang di-soft delete: rombel reguler siswa tidak tersentuh, dan
+     * nilai di rombel ini ikut tidak tampil (tersimpan, kembali bila anggotanya dikembalikan sinkron Dapodik).
+     */
     public function hapus_anggota_rombel(){
         $data = [
             'color' => 'error',
@@ -126,28 +212,42 @@ class RombelController extends Controller
             'text' => 'Permintaan tidak ditemukan!',
         ];
         if(request()->data == 'rombel'){
-            $find = AnggotaRombel::find(request()->anggota_rombel_id);
-            if($find){
-                if($find->delete()){
-                    $data = [
-                        'color' => 'success',
-                        'title' => 'Berhasil',
-                        'text' => 'Anggota Rombel berhasil dikeluarkan',
-                    ];
-                } else {
-                    $data = [
-                        'color' => 'error',
-                        'title' => 'Gagal!',
-                        'text' => 'Anggota Rombel gagal dikeluarkan. Silahkan coba beberapa saat lagi!',
-                    ];
-                }
-            } else {
-                $data = [
+            $semester = Semester::find(request()->semester_id);
+            $user = request()->user();
+            if(!$semester || !$user->hasRole(['admin', 'waka', 'tu'], $semester->nama)){
+                return response()->json([
+                    'color' => 'error',
+                    'title' => 'Gagal!',
+                    'text' => 'Anda tidak berhak mengeluarkan anggota rombel.',
+                ], 403);
+            }
+            $ids = collect(Arr::wrap(request()->anggota_rombel_id))
+                ->filter(fn($id) => is_string($id) && Str::isUuid($id))
+                ->unique()->values();
+            $anggota = $ids->isEmpty() ? collect() : AnggotaRombel::with(['peserta_didik:peserta_didik_id,nama', 'rombongan_belajar:rombongan_belajar_id,nama'])
+                ->whereIn('anggota_rombel_id', $ids)
+                ->where('sekolah_id', $user->sekolah_id)
+                ->get();
+            if($anggota->isEmpty()){
+                return response()->json([
                     'color' => 'error',
                     'title' => 'Gagal!',
                     'text' => 'Anggota Rombel tidak ditemukan. Silahkan muat ulang aplikasi!',
-                ];
+                ], 404);
             }
+            $jumlah = AnggotaRombel::whereIn('anggota_rombel_id', $anggota->pluck('anggota_rombel_id'))->delete();
+            Log::info('Anggota rombel dikeluarkan', [
+                'user' => $user->email,
+                'jumlah' => $jumlah,
+                'rombel' => $anggota->pluck('rombongan_belajar.nama')->unique()->values()->all(),
+                'siswa' => $anggota->pluck('peserta_didik.nama')->all(),
+            ]);
+            $sisa = $ids->count() - $anggota->count();
+            return response()->json([
+                'color' => 'success',
+                'title' => 'Berhasil',
+                'text' => $jumlah.' siswa berhasil dikeluarkan dari rombel.'.($sisa > 0 ? ' '.$sisa.' data tidak ditemukan.' : ''),
+            ]);
         }
         if(request()->data == 'prakerin'){
             $find = AnggotaAktPd::find(request()->anggota_rombel_id);

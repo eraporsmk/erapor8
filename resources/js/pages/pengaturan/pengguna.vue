@@ -1,5 +1,4 @@
 <script setup>
-import bcrypt from "bcryptjs";
 definePage({
   meta: {
     action: 'read',
@@ -53,24 +52,30 @@ const loadingTable = ref(false)
 onMounted(async () => {
   await fetchData();
 });
-watch(options, async () => {
-  await fetchData();
-}, { deep: true });
+// Dulu watch(options, {deep}) → fetch tiap ketikan + fetch ganda saat page direset. Kini pencarian ditunda
+// 400 ms; ganti cari/jenis pengguna kembali ke halaman 1 dengan SATU permintaan.
+const keHalamanPertama = () => {
+  if (options.value.page !== 1) options.value.page = 1 // watcher halaman yang memuat ulang
+  else fetchData()
+}
+let tundaCari = null
+watch(() => options.value.searchQuery, () => {
+  clearTimeout(tundaCari)
+  tundaCari = setTimeout(keHalamanPertama, 400)
+})
+watch(() => options.value.selectedRole, keHalamanPertama)
 watch(
-  () => options.value.searchQuery,
-  () => {
-    options.value.page = 1
-  }
+  () => [options.value.page, options.value.itemsPerPage, options.value.sortby, options.value.sortbydesc],
+  () => fetchData()
 )
 const updateSortBy = (val) => {
   options.value.sortby = val[0]?.key
   options.value.sortbydesc = val[0]?.order
 }
+let nomorPermintaan = 0
 const fetchData = async () => {
+  const nomor = ++nomorPermintaan // jawaban permintaan lama (ketikan sebelumnya) diabaikan
   loadingTable.value = true;
-  users.value = []
-  totalUsers.value = []
-  roles.value = []
   try {
     const response = await useApi(createUrl('/setting/users', {
       query: {
@@ -84,6 +89,7 @@ const fetchData = async () => {
         sortbydesc: options.value.sortbydesc,
       },
     }));
+    if (nomor !== nomorPermintaan) return
     let getData = response.data
     users.value = getData.value.data.data
     totalUsers.value = getData.value.data.total
@@ -91,19 +97,13 @@ const fetchData = async () => {
   } catch (error) {
     console.error(error);
   } finally {
-    loadingTable.value = false;
+    if (nomor === nomorPermintaan) loadingTable.value = false;
   }
 }
 const selectedRoles = ref([])
 const allRoles = (roles) => {
   var names = roles.map((a) => a.display_name);
   return names.join(", ")
-}
-const cekPass = (pass, defaultPassword) => {
-  if (defaultPassword) {
-    return bcrypt.compareSync(defaultPassword, pass)
-  }
-  return false
 }
 const loading = ref(false)
 const generateUserDialog = ref(false)
@@ -144,6 +144,38 @@ const confirmGenerate = async (val) => {
     window.open(`/downloads/pengguna/${val}/${$user.sekolah_id}/${$semester.semester_id}`, `_blank`);
   }
 }
+// Satu password default untuk semua akun PTK (guru/TU) — akun admin yang sedang login tidak ikut diubah.
+const dialogPasswordPtk = ref(false)
+const passwordPtk = ref('')
+const lihatPasswordPtk = ref(false)
+const loadingPasswordPtk = ref(false)
+const bukaPasswordPtk = () => {
+  passwordPtk.value = ''
+  lihatPasswordPtk.value = true
+  dialogPasswordPtk.value = true
+}
+const simpanPasswordPtk = async () => {
+  if (!passwordPtk.value || loadingPasswordPtk.value) return
+  loadingPasswordPtk.value = true
+  await $api('/setting/password-ptk', {
+    method: 'POST',
+    body: {
+      password: passwordPtk.value,
+      semester_id: $semester.semester_id,
+    },
+    onResponse({ response }) {
+      const res = response._data
+      loadingPasswordPtk.value = false
+      dialogPasswordPtk.value = false
+      notif.value = {
+        color: res?.color ?? 'error',
+        title: res?.title ?? 'Gagal!',
+        text: res?.text ?? 'Password default gagal diterapkan.',
+      }
+      isAlertDialogVisible.value = true
+    },
+  }).catch(() => { loadingPasswordPtk.value = false })
+}
 const loadings = ref([])
 const isDialogVisible = ref(false)
 const isConfirmDialogVisible = ref(false)
@@ -153,7 +185,7 @@ const dialogBody = ref({
   userId: null,
   nama: null,
   email: null,
-  password: null,
+  passwordBawaan: false,
   defaultPassword: null,
   lastLogin: null,
 })
@@ -174,7 +206,7 @@ const detilUser = async (user_id) => {
       dialogBody.value.userId = getData.user.user_id
       dialogBody.value.nama = getData.user.name
       dialogBody.value.email = getData.user.email
-      dialogBody.value.password = getData.user.password
+      dialogBody.value.passwordBawaan = getData.user.password_bawaan
       dialogBody.value.defaultPassword = getData.user.default_password
       dialogBody.value.lastLogin = getData.user.login_terakhir
       availableRoles.value = getData.roles
@@ -290,6 +322,56 @@ const confirmDialog = () => {
 const confirmClose = async () => {
   await detilUser(dialogBody.value.userId)
 }
+// Masuk sebagai guru: sesi admin disimpan di localStorage "adminAsal" → tombol "Kembali ke Admin" di menu profil
+const loadingMasuk = ref([])
+const dialogMasuk = ref(false)
+const targetMasuk = ref(null)
+const tanyaMasuk = (item) => {
+  targetMasuk.value = item
+  dialogMasuk.value = true
+}
+const masukSebagai = async () => {
+  const item = targetMasuk.value
+  dialogMasuk.value = false
+  loadingMasuk.value[item.user_id] = true
+  await $api('/setting/login-sebagai', {
+    method: 'POST',
+    body: {
+      user_id: item.user_id,
+      semester_id: $semester.semester_id,
+    },
+    onResponse({ response }) {
+      const res = response._data
+      if (!response.ok || !res?.accessToken) {
+        loadingMasuk.value[item.user_id] = false
+        notif.value = { color: 'error', title: 'Gagal!', text: res?.text ?? 'Gagal masuk sebagai pengguna ini.' }
+        isAlertDialogVisible.value = true
+        return
+      }
+      // localStorage, bukan cookie: gabungan sesi admin bisa melewati batas 4 KB per cookie
+      if (!localStorage.getItem('adminAsal')) {
+        localStorage.setItem('adminAsal', JSON.stringify({
+          accessToken: useCookie('accessToken').value,
+          userData: useCookie('userData').value,
+          userAbilityRules: useCookie('userAbilityRules').value,
+          sekolah: useCookie('sekolah').value,
+          semester: useCookie('semester').value,
+          roles: useCookie('roles').value,
+          profilePhotoPath: useCookie('profilePhotoPath').value,
+        }))
+      }
+      useCookie('userAbilityRules').value = res.userAbility
+      useCookie('userData').value = res.userData
+      useCookie('accessToken').value = res.accessToken
+      useCookie('sekolah').value = res.sekolah
+      useCookie('semester').value = res.semester
+      useCookie('roles').value = res.roles
+      useCookie('profilePhotoPath').value = res.userData.profile_photo_path
+      // muat ulang penuh: $user/$semester/$roles dibaca dari cookie saat aplikasi dimuat
+      setTimeout(() => window.location.replace('/'), 100)
+    },
+  })
+}
 </script>
 
 <template>
@@ -325,6 +407,9 @@ const confirmClose = async () => {
           <VBtn prepend-icon="tabler-bolt" @click="generateUser('new')">
             Atur Ulang
           </VBtn>
+          <VBtn prepend-icon="tabler-key" color="warning" @click="bukaPasswordPtk">
+            Password Default PTK
+          </VBtn>
         </div>
       </VCardText>
 
@@ -351,7 +436,7 @@ const confirmClose = async () => {
           {{ allRoles(item.roles) }}
         </template>
         <template #item.password="{ item }">
-          <template v-if="cekPass(item.password, item.default_password)">
+          <template v-if="item.password_bawaan">
             {{ item.default_password }}
           </template>
           <template v-else>
@@ -362,8 +447,15 @@ const confirmClose = async () => {
         </template>
         <!-- Actions -->
         <template #item.actions="{ item }">
-          <VBtn :loading="loadings[item.user_id]" :disabled="loadings[item.user_id]" color="warning" icon="tabler-eye"
-            @click="detilUser(item.user_id)" />
+          <div class="d-flex gap-2 justify-center">
+            <VBtn :loading="loadings[item.user_id]" :disabled="loadings[item.user_id]" color="warning" icon="tabler-eye"
+              @click="detilUser(item.user_id)" />
+            <VBtn v-if="item.guru_id" :loading="loadingMasuk[item.user_id]" :disabled="loadingMasuk[item.user_id]"
+              color="primary" icon @click="tanyaMasuk(item)">
+              <VIcon icon="tabler-login-2" />
+              <VTooltip activator="parent" location="top">Masuk sebagai {{ item.name }}</VTooltip>
+            </VBtn>
+          </div>
         </template>
 
         <!-- pagination -->
@@ -394,7 +486,7 @@ const confirmClose = async () => {
             <tr>
               <td>Password</td>
               <td>
-                <template v-if="cekPass(dialogBody.password, dialogBody.defaultPassword)">
+                <template v-if="dialogBody.passwordBawaan">
                   {{ dialogBody.defaultPassword }}
                 </template>
                 <template v-else>
@@ -444,7 +536,7 @@ const confirmClose = async () => {
         </template>
         <VDivider />
         <VCardText class="d-flex justify-end flex-wrap gap-3">
-          <VBtn color="error" @click="resetPassword" v-if="!cekPass(dialogBody.password, dialogBody.defaultPassword)">
+          <VBtn color="error" @click="resetPassword" v-if="!dialogBody.passwordBawaan">
             Reset Password
           </VBtn>
           <VSpacer />
@@ -460,6 +552,50 @@ const confirmClose = async () => {
       @close="confirmClose" />
     <AlertDialog v-model:isDialogVisible="isAlertDialogVisible" :confirm-color="notif.color"
       :confirm-title="notif.title" :confirm-msg="notif.text" @confirm="confirmDialog" />
+    <VDialog max-width="500" v-model="dialogMasuk">
+      <VCard class="text-center px-10 py-6">
+        <VCardText>
+          <VBtn icon variant="outlined" color="primary" class="my-4"
+            style=" block-size: 88px;inline-size: 88px; pointer-events: none;">
+            <VIcon icon="tabler-login-2" size="40" />
+          </VBtn>
+          <h6 class="text-lg font-weight-medium">Masuk sebagai {{ targetMasuk?.name }}?</h6>
+          <p class="mt-2">Anda akan melihat e-Rapor sebagai guru ini. Untuk kembali, buka menu profil (pojok kanan atas)
+            lalu klik <strong>Kembali ke Admin</strong>.</p>
+        </VCardText>
+        <VCardText class="d-flex align-center justify-center gap-2">
+          <VBtn variant="elevated" color="primary" @click="masukSebagai">Masuk</VBtn>
+          <VBtn color="secondary" variant="tonal" @click="dialogMasuk = false">Batal</VBtn>
+        </VCardText>
+      </VCard>
+    </VDialog>
+    <VDialog max-width="500" v-model="dialogPasswordPtk" :persistent="loadingPasswordPtk">
+      <VCard class="px-6 py-4">
+        <VCardItem class="pb-2">
+          <VCardTitle>Password Default PTK</VCardTitle>
+        </VCardItem>
+        <VCardText>
+          <p class="mb-4">
+            Password ini akan diterapkan ke <strong>semua akun PTK</strong> (guru &amp; TU) tahun pelajaran
+            {{ $semester.nama }}. Password lama mereka diganti, termasuk yang sudah diubah sendiri (Custom).
+            Akun Anda sendiri tidak ikut diubah.
+          </p>
+          <AppTextField v-model="passwordPtk" label="Password Default" placeholder="Minimal 6 karakter, tanpa spasi"
+            autofocus :type="lihatPasswordPtk ? 'text' : 'password'"
+            :append-inner-icon="lihatPasswordPtk ? 'tabler-eye-off' : 'tabler-eye'"
+            @click:append-inner="lihatPasswordPtk = !lihatPasswordPtk" @keyup.enter="simpanPasswordPtk" />
+        </VCardText>
+        <VCardText class="d-flex justify-end gap-2">
+          <VBtn color="secondary" variant="tonal" :disabled="loadingPasswordPtk" @click="dialogPasswordPtk = false">
+            Batal
+          </VBtn>
+          <VBtn color="warning" :loading="loadingPasswordPtk"
+            :disabled="loadingPasswordPtk || passwordPtk.length < 6 || /\s/.test(passwordPtk)" @click="simpanPasswordPtk">
+            Simpan &amp; Terapkan
+          </VBtn>
+        </VCardText>
+      </VCard>
+    </VDialog>
     <VDialog max-width="500" v-model="generateUserDialog">
       <VCard class="text-center px-10 py-6">
         <VCardText>

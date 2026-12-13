@@ -19,6 +19,10 @@ use App\Models\NilaiEkstrakurikuler;
 use App\Imports\NilaiSumatifLingkupMateri;
 use App\Imports\NilaiSumatifAkhirSemester;
 use App\Imports\NilaiAkhirImport;
+use App\Imports\NilaiAkhirNisnImport;
+use App\Models\AnggotaRombel;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Carbon\Carbon;
 use Storage;
 
@@ -367,8 +371,16 @@ class PenilaianController extends Controller
         };
     }
     public function get_nilai_akhir(){
-        $get_mapel_agama = filter_agama_siswa(request()->pembelajaran_id, request()->rombongan_belajar_id);
         $pembelajaran = Pembelajaran::find(request()->pembelajaran_id);
+        if(!$pembelajaran){
+            // Mapel terhapus (mis. sinkron Dapodik) / halaman lama masih terbuka → dulu 500 (agama_id = "Islam").
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Mata pelajaran tidak ditemukan (mungkin sudah berubah saat sinkron Dapodik). Muat ulang halaman lalu pilih ulang Mata Pelajaran.',
+            ], 404);
+        }
+        $get_mapel_agama = filter_agama_siswa(request()->pembelajaran_id, request()->rombongan_belajar_id);
         $kompetensi_id = (request()->merdeka) ? 4 : 1;
         if(request()->mata_pelajaran_id !='800001000'){
             $sub_mapel = Pembelajaran::where(function($query){
@@ -583,9 +595,28 @@ class PenilaianController extends Controller
                 'template_excel.mimes' => 'File harus berupa file dengan ekstensi: xlsx.',
             ]
         );
+        $file_path = request()->template_excel->store('files', 'public');
+        try {
+            return $this->proses_upload_nilai($file_path);
+        } catch (\Throwable $e) {
+            // Lembar bukan template / kolom digeser / isian salah jenis (NISN di kolom PD_ID, angka di kolom TP, dst.)
+            // → dulu SQL error 500 (layar kosong). Kini pesan yang bisa ditindaklanjuti guru.
+            Log::warning('Upload nilai: isi berkas tidak sesuai template', [
+                'opsi' => request()->opsi, 'pembelajaran_id' => request()->pembelajaran_id, 'user_id' => request()->user()?->user_id,
+                'error' => mb_substr($e->getMessage(), 0, 300),
+            ]);
+            Storage::disk('public')->delete($file_path);
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Isi berkas tidak sesuai template. Unduh template dari halaman ini, isi nilainya tanpa mengubah/menggeser kolom dan baris judul (kolom PD_ID & TP jangan diubah), lalu unggah lagi. Tidak ada nilai yang disimpan.',
+                'data_nilai' => [],
+            ]);
+        }
+    }
+    private function proses_upload_nilai($file_path){
         $list = [];
         $collection = [];
-        $file_path = request()->template_excel->store('files', 'public');
         if(request()->opsi == 'sumatif-lingkup-materi'){
             $data_tp = TujuanPembelajaran::where(function($query){
                 $query->whereHas('tp_mapel', function($query){
@@ -624,14 +655,18 @@ class PenilaianController extends Controller
                 }
             }
         } else {
+            // Format NISN (mis. Excel "e-Rapor v8" dari budutwj): baris judul berisi NISN + NILAI AKHIR,
+            // tanpa PD_ID. Templat asli e-Rapor (ada PD_ID) tetap lewat jalur lama di bawah.
+            $mentah = (new NilaiAkhirNisnImport())->toCollection(storage_path('/app/public/'.$file_path))->first() ?? collect();
+            $judul = NilaiAkhirNisnImport::cariJudul($mentah);
+            if ($judul) {
+                $data = $this->simpan_nilai_nisn($mentah, $judul);
+                Storage::disk('public')->delete($file_path);
+                return response()->json($data);
+            }
             $collection = (new NilaiAkhirImport(request()->rombongan_belajar_id, request()->pembelajaran_id, request()->sekolah_id, request()->merdeka))->toCollection(storage_path('/app/public/'.$file_path));
             if($collection->count() == 1){
-                $this->simpan_nilai_import($collection->first());
-                $data = [
-                    'color' => 'success',
-                    'title' => 'Berhasil!',
-                    'text' => 'Nilai Akhir berhasil disimpan',
-                ];
+                $data = $this->simpan_nilai_import($collection->first());
             } else {
                 $data = [
                     'color' => 'error',
@@ -653,36 +688,200 @@ class PenilaianController extends Controller
         ];
         return response()->json($data);
     }
+    /**
+     * Simpan Nilai Akhir format NISN.
+     * - siswa dicocokkan lewat NISN HANYA di rombel yang dipilih (NISN di luar kelas itu dilewati & dilaporkan)
+     * - Nilai Akhir disimpan sama seperti templat asli (nilai_akhir, kompetensi 4 = merdeka / 1)
+     * - Ketercapaian Kompetensi: setiap TP yang dipetakan ke mapel ini otomatis TERCAPAI (kompeten = 1),
+     *   KECUALI TP yang sudah punya isian untuk siswa itu (pilihan guru, mis. 0, tidak ditimpa)
+     */
+    private function simpan_nilai_nisn($rows, array $judul){
+        if(!request()->rombongan_belajar_id || !request()->pembelajaran_id){
+            return [
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Pilih Rombongan Belajar dan Mata Pelajaran terlebih dahulu sebelum mengunggah.',
+            ];
+        }
+        if(is_bool(request()->merdeka)){
+            $merdeka = request()->merdeka;
+        } else {
+            $merdeka = (request()->merdeka == 'true') ? TRUE : FALSE;
+        }
+        $peta = [];
+        $anggota = AnggotaRombel::with(['peserta_didik' => fn ($q) => $q->select('peserta_didik_id', 'nisn')])
+            ->where('rombongan_belajar_id', request()->rombongan_belajar_id)
+            ->get(['anggota_rombel_id', 'peserta_didik_id']);
+        foreach($anggota as $a){
+            $nisn = NilaiAkhirNisnImport::rapikanNisn($a->peserta_didik?->nisn);
+            if($nisn){
+                $peta[$nisn] = $a->anggota_rombel_id;
+            }
+        }
+        $data_tp = TujuanPembelajaran::whereHas('tp_mapel', function($query){
+            $query->where('tp_mapel.pembelajaran_id', request()->pembelajaran_id);
+        })->get(['tp_id', 'cp_id', 'kd_id']);
+
+        $nilai_siswa = [];
+        $tidak_ditemukan = [];
+        $tidak_valid = 0;
+        foreach($rows->slice($judul['baris'] + 1) as $row){
+            $nisn_asli = trim((string) ($row[$judul['nisn']] ?? ''));
+            $nisn = NilaiAkhirNisnImport::rapikanNisn($nisn_asli);
+            if(!$nisn){
+                continue;
+            }
+            if(!isset($peta[$nisn])){
+                $tidak_ditemukan[] = $nisn_asli;
+                continue;
+            }
+            $nilai = $row[$judul['nilai']] ?? null;
+            if(!is_numeric($nilai) || $nilai < 0 || $nilai > 100){
+                $tidak_valid++;
+                continue;
+            }
+            $nilai_siswa[$peta[$nisn]] = number_format($nilai, 0, '.', '');
+        }
+
+        $tp_baru = 0;
+        DB::transaction(function () use ($nilai_siswa, $data_tp, $merdeka, &$tp_baru) {
+            // TP yang sudah terisi (tercapai/tidak) untuk siswa-siswa ini → tidak disentuh.
+            $sudah = TpNilai::whereIn('anggota_rombel_id', array_keys($nilai_siswa))
+                ->whereIn('tp_id', $data_tp->pluck('tp_id'))
+                ->get(['anggota_rombel_id', 'tp_id'])
+                ->map(fn ($t) => $t->anggota_rombel_id.'|'.$t->tp_id)
+                ->flip();
+            foreach($nilai_siswa as $anggota_rombel_id => $nilai){
+                NilaiAkhir::updateOrCreate(
+                    [
+                        'sekolah_id' => request()->sekolah_id,
+                        'anggota_rombel_id' => $anggota_rombel_id,
+                        'pembelajaran_id' => request()->pembelajaran_id,
+                        'kompetensi_id' => ($merdeka) ? 4 : 1,
+                    ],
+                    [
+                        'nilai' => $nilai,
+                        'last_sync' => now(),
+                    ]
+                );
+                foreach($data_tp as $tp){
+                    if(isset($sudah[$anggota_rombel_id.'|'.$tp->tp_id])){
+                        continue;
+                    }
+                    TpNilai::create([
+                        'sekolah_id' => request()->sekolah_id,
+                        'anggota_rombel_id' => $anggota_rombel_id,
+                        'tp_id' => $tp->tp_id,
+                        'cp_id' => $merdeka ? $tp->cp_id : NULL,
+                        'kd_id' => $merdeka ? NULL : $tp->kd_id,
+                        'kompeten' => 1,
+                        'last_sync' => now(),
+                    ]);
+                    $tp_baru++;
+                }
+            }
+        });
+
+        $pesan = 'Nilai Akhir tersimpan untuk '.count($nilai_siswa).' siswa (dicocokkan lewat NISN).';
+        if($data_tp->isEmpty()){
+            $pesan .= ' Mapel ini belum punya Tujuan Pembelajaran, jadi Ketercapaian Kompetensi belum terisi.';
+        } elseif($tp_baru){
+            $pesan .= ' '.$tp_baru.' Ketercapaian Kompetensi otomatis diisi TERCAPAI.';
+        }
+        if($tidak_ditemukan){
+            $pesan .= ' NISN tidak ditemukan di kelas ini ('.count($tidak_ditemukan).'): '.implode(', ', $tidak_ditemukan).'.';
+        }
+        if($tidak_valid){
+            $pesan .= ' '.$tidak_valid.' baris dilewati karena Nilai Akhir kosong/bukan angka 0-100.';
+        }
+        return [
+            'color' => count($nilai_siswa) ? 'success' : 'error',
+            'title' => count($nilai_siswa) ? 'Berhasil!' : 'Gagal!',
+            'text' => $pesan,
+        ];
+    }
+    /**
+     * Templat asli Nilai Akhir (mulai baris 13): kolom 1 = anggota_rombel_id (PD_ID), 4 = nilai, 5 = tp_id, 6 = kompeten 0/1.
+     * Setiap baris diperiksa dulu — PD_ID harus anggota rombel ini, TP harus TP mapel ini, kompeten 0/1, nilai 0-100 —
+     * baris yang salah dilewati & dilaporkan (dulu langsung SQL error 500 dan sebagian nilai sudah tersimpan).
+     */
     private function simpan_nilai_import($rows){
         if(is_bool(request()->merdeka)){
             $merdeka = request()->merdeka;
         } else {
             $merdeka = (request()->merdeka == 'true') ? TRUE : FALSE;
         }
-        foreach ($rows as $row){
-            if($row[0]){
-                if(is_numeric($row[4])) {
-                    $a = NilaiAkhir::updateOrCreate(
-                        [
-                            'sekolah_id' => request()->sekolah_id,
-                            'anggota_rombel_id' => $row[1],
-                            'pembelajaran_id' => request()->pembelajaran_id,
-                            'kompetensi_id' => ($merdeka) ? 4 : 1,
-                        ],
-                        [
-                            'nilai' => ($row[4] >= 0 && $row[4] <= 100) ? number_format($row[4], 0) : 0,
-                            'last_sync' => now(),
-                        ]
-                    );
+        $anggota = AnggotaRombel::where('rombongan_belajar_id', request()->rombongan_belajar_id)->pluck('anggota_rombel_id')->flip();
+        $data_tp = TujuanPembelajaran::whereHas('tp_mapel', function($query){
+            $query->where('tp_mapel.pembelajaran_id', request()->pembelajaran_id);
+        })->get(['tp_id', 'cp_id', 'kd_id'])->keyBy('tp_id');
+        $siswa = 0;
+        $tp_isi = 0;
+        $salah = [];
+        DB::transaction(function () use ($rows, $merdeka, $anggota, $data_tp, &$siswa, &$tp_isi, &$salah) {
+            foreach ($rows as $i => $row){
+                $baris = $i + 13;
+                $id = trim((string) ($row[1] ?? ''));
+                if($id === ''){
+                    continue;
                 }
-                $this->insertTpNilai($row, $merdeka);
-            } else {
-                $this->insertTpNilai($row, $merdeka);
+                if(!Str::isUuid($id) || !isset($anggota[$id])){
+                    $salah[] = "baris {$baris} (PD_ID)";
+                    continue;
+                }
+                $nilai = $row[4] ?? null;
+                if(!empty($row[0]) && is_numeric($nilai)){
+                    if($nilai < 0 || $nilai > 100){
+                        $salah[] = "baris {$baris} (nilai {$nilai})";
+                    } else {
+                        NilaiAkhir::updateOrCreate(
+                            [
+                                'sekolah_id' => request()->sekolah_id,
+                                'anggota_rombel_id' => $id,
+                                'pembelajaran_id' => request()->pembelajaran_id,
+                                'kompetensi_id' => ($merdeka) ? 4 : 1,
+                            ],
+                            [
+                                'nilai' => number_format($nilai, 0, '.', ''),
+                                'last_sync' => now(),
+                            ]
+                        );
+                        $siswa++;
+                    }
+                }
+                $tp_id = trim((string) ($row[5] ?? ''));
+                if($tp_id === ''){
+                    continue;
+                }
+                $kompeten = $row[6] ?? null;
+                if(!isset($data_tp[$tp_id]) || (!is_null($kompeten) && !in_array((string) $kompeten, ['0', '1'], true))){
+                    $salah[] = "baris {$baris} (TP/ketercapaian)";
+                    continue;
+                }
+                $this->insertTpNilai($row, $merdeka, $data_tp[$tp_id], $id);
+                $tp_isi++;
             }
+        });
+        if(!$siswa && !$tp_isi){
+            return [
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Tidak ada nilai yang bisa disimpan. Pastikan berkas adalah template Nilai Akhir untuk rombel & mapel ini (kolom PD_ID dan TP tidak diubah).'
+                    .($salah ? ' Baris salah: '.implode(', ', array_slice($salah, 0, 5)).(count($salah) > 5 ? ', dst.' : '').'.' : ''),
+            ];
         }
+        $pesan = 'Nilai Akhir tersimpan untuk '.$siswa.' siswa';
+        $pesan .= $tp_isi ? ', '.$tp_isi.' isian Ketercapaian Kompetensi.' : '.';
+        if($salah){
+            $pesan .= ' '.count($salah).' isian dilewati: '.implode(', ', array_slice($salah, 0, 5)).(count($salah) > 5 ? ', dst.' : '').'.';
+        }
+        return [
+            'color' => 'success',
+            'title' => 'Berhasil!',
+            'text' => $pesan,
+        ];
     }
-    private function insertTpNilai($row, $merdeka){
-        $tp = TujuanPembelajaran::find($row[5]);
+    private function insertTpNilai($row, $merdeka, $tp, $anggota_rombel_id){
         if ($merdeka) {
             $update = [
                 'cp_id' => $tp->cp_id,
@@ -694,18 +893,18 @@ class PenilaianController extends Controller
                 'last_sync' => now()
             ];
         }
-        if(!is_null($row[6])){
+        if(!is_null($row[6] ?? null)){
             TpNilai::updateOrCreate(
                 [
                     'sekolah_id' => request()->sekolah_id,
-                    'anggota_rombel_id' => $row[1],
-                    'tp_id' => $row[5],
-                    'kompeten' => $row[6],
+                    'anggota_rombel_id' => $anggota_rombel_id,
+                    'tp_id' => $tp->tp_id,
+                    'kompeten' => (int) $row[6],
                 ],
                 $update
             );
         } else {
-            TpNilai::where('anggota_rombel_id', $row[1])->where('tp_id', $row[5])->delete();
+            TpNilai::where('anggota_rombel_id', $anggota_rombel_id)->where('tp_id', $tp->tp_id)->delete();
         }
     }
 }

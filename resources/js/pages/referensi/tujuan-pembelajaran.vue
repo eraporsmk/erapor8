@@ -301,9 +301,26 @@ const postData = async () => {
     body: dataForm,
     onResponse({ response }) {
       let getData = response._data
-      if (getData.errors) {
+      if (getData?.errors) {
+        // gagal validasi: pesan di bawah kolom + modal berisi penyebabnya
         errors.value = getData.errors
+        notif.value = {
+          color: 'error',
+          title: 'Gagal!',
+          text: Object.values(getData.errors).flat().filter(Boolean).join(' '),
+        }
+        isNotifVisible.value = true
+      } else if (!response.ok) {
+        // error server: jangan tampilkan modal kosong
+        notif.value = {
+          color: 'error',
+          title: getData?.title ?? 'Gagal!',
+          text: getData?.text ?? `Terjadi kesalahan di server (kode ${response.status}). ${getData?.message ?? ''} Silakan coba lagi atau hubungi admin.`,
+        }
+        errors.value = { server: notif.value.text } // DefaultDialog melepas status loading tombol Simpan bila errors berisi
+        isNotifVisible.value = true
       } else {
+        getData = { ...getData, color: getData.color ?? (getData.icon === 'success' ? 'success' : getData.icon) }
         pembelajaranId.value = null
         showUpload.value = false
         showCp.value = false
@@ -333,7 +350,7 @@ const postData = async () => {
         }
       }
     },
-  })
+  }).catch(() => {}) // respons gagal sudah ditampilkan di onResponse; cegah unhandled rejection
 }
 const saveData = async (val) => {
   if (val) {

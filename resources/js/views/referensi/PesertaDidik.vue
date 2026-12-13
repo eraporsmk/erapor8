@@ -108,7 +108,9 @@ const updateSortBy = (val) => {
     options.value.sortby = val[0]?.key
     options.value.sortbydesc = val[0]?.order
 }
+let nomorPermintaan = 0
 const fetchData = async () => {
+    const nomor = ++nomorPermintaan
     loadingTable.value = true;
     try {
         const response = await useApi(createUrl('/referensi/pd', {
@@ -127,6 +129,7 @@ const fetchData = async () => {
                 sortbydesc: options.value.sortbydesc,
             },
         }));
+        if (nomor !== nomorPermintaan) return // sudah ada permintaan yang lebih baru
         let getData = response.data.value
         items.value = getData.data.data
         total.value = getData.data.total
@@ -135,20 +138,37 @@ const fetchData = async () => {
     } catch (error) {
         console.error(error);
     } finally {
-        loadingTable.value = false;
+        if (nomor === nomorPermintaan) loadingTable.value = false;
     }
 };
 onMounted(async () => {
     await fetchData();
 });
-watch(options, async () => {
-    await fetchData();
-}, { deep: true });
-watch(
-    () => options.value.searchQuery,
-    () => {
-        options.value.page = 1
+// Dulu watch(options, {deep}) → permintaan tiap ketikan + ganda saat halaman direset ke 1. Kini pencarian ditunda
+// 400 ms; ganti cari/filter kembali ke halaman 1 dengan SATU permintaan, jawaban permintaan lama diabaikan.
+const keHalamanPertama = () => {
+    if (options.value.page !== 1) options.value.page = 1 // watcher halaman yang memuat ulang
+    else fetchData()
+}
+let tundaCari = null
+watch(() => options.value.searchQuery, () => {
+    clearTimeout(tundaCari)
+    tundaCari = setTimeout(keHalamanPertama, 400)
+})
+// Tingkat/jurusan diganti → rombel yang terpilih belum tentu masih cocok, jadi dikosongkan (dulu tetap terkirim
+// walau tak tampil di daftar = filter "tersembunyi", hasil kosong/aneh). Pengosongan memicu watcher ini sekali lagi
+// dan baru saat itulah data dimuat → tetap SATU permintaan.
+watch(() => [options.value.tingkat, options.value.jurusanSpId, options.value.rombonganBelajarId], (baru, lama) => {
+    const indukBerubah = baru[0] !== lama[0] || baru[1] !== lama[1]
+    if (indukBerubah && options.value.rombonganBelajarId) {
+        options.value.rombonganBelajarId = null
+        return
     }
+    keHalamanPertama()
+})
+watch(
+    () => [options.value.page, options.value.itemsPerPage, options.value.sortby, options.value.sortbydesc],
+    () => fetchData()
 )
 const isDialogVisible = ref(false)
 const isAlertDialogVisible = ref(false)
@@ -237,13 +257,6 @@ const confirmDialog = async () => {
     await fetchData()
 }
 const dataStatus = ['Anak Kandung', 'Anak Tiri', 'Anak Angkat'];
-import bcrypt from "bcryptjs";
-const cekPass = (pass, defaultPassword) => {
-    if (defaultPassword) {
-        return bcrypt.compareSync(defaultPassword, pass)
-    }
-    return false
-}
 </script>
 <template>
     <VCard class="mb-6">
@@ -280,7 +293,7 @@ const cekPass = (pass, defaultPassword) => {
             <VSpacer />
             <div class="d-flex align-center flex-wrap gap-4">
                 <!-- 👉 Search  -->
-                <AppTextField v-model="options.searchQuery" placeholder="Cari data" style="inline-size: 15.625rem;" />
+                <AppTextField v-model="options.searchQuery" placeholder="Cari nama / NISN / NIS" style="inline-size: 15.625rem;" />
             </div>
         </VCardText>
         <VDivider />
@@ -316,7 +329,7 @@ const cekPass = (pass, defaultPassword) => {
             </template>
             <template #item.password="{ item }">
                 <template v-if="item.user">
-                    <template v-if="cekPass(item.user.password, item.user.default_password)">
+                    <template v-if="item.user.password_bawaan">
                         {{ item.user.default_password }}
                     </template>
                     <template v-else>

@@ -80,6 +80,7 @@ const login = async () => {
     useCookie("semester").value = semester;
     useCookie("roles").value = roles;
     useCookie("profilePhotoPath").value = userData.profile_photo_path;
+    localStorage.removeItem('adminAsal'); // login biasa = buang sisa sesi "Masuk sebagai" yang basi
     role.value = roles.join(', ')
     loadingButton.value = false
     await nextTick(() => {

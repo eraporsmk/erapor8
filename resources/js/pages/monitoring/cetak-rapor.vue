@@ -1,4 +1,5 @@
 <script setup>
+// Isi tabel + unduh ZIP: components/CetakRaporTabel.vue (sama dengan Wali Kelas & Admin "Cetak Rapor Kelas").
 definePage({
   meta: {
     action: 'read',
@@ -26,6 +27,7 @@ const loading = ref({
   rombel: false,
   body: false,
 })
+const namaRombel = computed(() => arrayData.value.rombel.find(r => r.rombongan_belajar_id === form.value.rombongan_belajar_id)?.nama || '')
 const getData = async (postData) => {
   const mergedForm = { ...postData, ...form.value };
   await $api("/monitoring/get-data", {
@@ -122,60 +124,7 @@ const changeRombel = async (val) => {
         <VProgressCircular :size="60" indeterminate color="error" class="my-10" />
       </VCardText>
     </template>
-    <template v-else>
-      <VTable class="text-no-wrap" v-if="arrayData.siswa.length">
-        <thead>
-          <tr>
-            <th class="text-center">Peserta Didik</th>
-            <th class="text-center">Halaman Depan</th>
-            <th class="text-center">Rapor Akademik</th>
-            <th class="text-center" v-if="form.rapor_pts">Rapor Tengah Semester</th>
-            <th class="text-center" v-if="form.merdeka && !form.is_new_ppa">Rapor P5</th>
-            <th class="text-center">Dokumen Pendukung</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="item in arrayData.siswa">
-            <td>
-              <ProfileSiswa :item="item" />
-            </td>
-            <td class="text-center">
-              <VBtn size="x-large" icon="tabler-file-type-pdf" color="success" variant="text"
-                :href="`/cetak/rapor-cover/${item.peserta_didik_id}/${form.sekolah_id}/${form.semester_id}`"
-                target="_blank" />
-            </td>
-            <td class="text-center" v-if="form.is_new_ppa">
-              <VBtn size="x-large" icon="tabler-file-type-pdf" color="warning" variant="text"
-                :href="`/cetak/rapor-akademik/${item.peserta_didik_id}/${form.sekolah_id}/${form.semester_id}`"
-                target="_blank" />
-            </td>
-            <td class="text-center" v-else-if="form.merdeka || form.is_ppa">
-              <VBtn size="x-large" icon="tabler-file-type-pdf" color="warning" variant="text"
-                :href="`/cetak/rapor-nilai-akhir/${item.anggota_rombel.anggota_rombel_id}/${form.sekolah_id}/${form.semester_id}`"
-                target="_blank" />
-            </td>
-            <td class="text-center" v-else>
-              <VBtn size="x-large" icon="tabler-file-type-pdf" color="warning" variant="text"
-                :href="`/cetak/rapor-semester/${item.peserta_didik_id}/${form.sekolah_id}/${form.semester_id}`"
-                target="_blank" />
-            </td>
-            <td class="text-center" v-if="form.rapor_pts">
-              <VBtn size="x-large" icon="tabler-file-type-pdf" color="primary" variant="text"
-                :href="`/cetak/rapor-tengah-semester/${item.peserta_didik_id}/${form.semester_id}`" target="_blank" />
-            </td>
-            <td class="text-center" v-if="form.merdeka && !form.is_new_ppa">
-              <VBtn size="x-large" icon="tabler-file-type-pdf" color="info" variant="text"
-                :href="`/cetak/rapor-p5/${item.anggota_rombel.anggota_rombel_id}/${form.semester_id}`"
-                target="_blank" />
-            </td>
-            <td class="text-center">
-              <VBtn size="x-large" icon="tabler-file-type-pdf" color="error" variant="text"
-                :href="`/cetak/rapor-pelengkap/${item.peserta_didik_id}/${form.sekolah_id}/${form.semester_id}`"
-                target="_blank" />
-            </td>
-          </tr>
-        </tbody>
-      </VTable>
-    </template>
+    <CetakRaporTabel v-else-if="form.rombongan_belajar_id" :key="form.rombongan_belajar_id" :siswa="arrayData.siswa"
+      :form="form" :nama-rombel="namaRombel" />
   </VCard>
 </template>

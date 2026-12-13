@@ -274,8 +274,34 @@ class WalasController extends Controller
         return $data;
     }
     public function simpan_ketidakhadiran(){
+        // Isian harus bilangan bulat 0-366. Dulu teks apa pun dikirim ke kolom integer → SQL error 500 (mis. "33E0").
+        // Angka seperti "33E0"/"5.0" dibulatkan; selain angka ditolak SEBELUM ada yang disimpan.
+        $angka = function($v){
+            if(is_null($v) || trim((string) $v) === ''){
+                return 0;
+            }
+            return is_numeric($v) && $v >= 0 && $v <= 366 ? (int) round((float) $v) : null;
+        };
+        $salah = 0;
+        foreach(['sakit', 'izin', 'alpa'] as $jenis){
+            foreach((array) request()->{$jenis} as $v){
+                if($angka($v) === null){
+                    $salah++;
+                }
+            }
+        }
+        if($salah){
+            return [
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => $salah.' isian Sakit/Izin/Alpa bukan angka 0-366. Perbaiki lalu simpan lagi. Tidak ada data yang disimpan.',
+            ];
+        }
         $insert = 0;
-        foreach(request()->sakit as $anggota_rombel_id => $sakit){
+        foreach((array) request()->sakit as $anggota_rombel_id => $sakit){
+            if(!Str::isUuid((string) $anggota_rombel_id)){
+                continue;
+            }
             $insert++;
             Absensi::updateOrCreate(
 				[
@@ -283,9 +309,9 @@ class WalasController extends Controller
                 ],
 				[
 					'sekolah_id' => request()->sekolah_id,
-					'sakit' 	=> (request()->sakit[$anggota_rombel_id]) ? request()->sakit[$anggota_rombel_id] : 0,
-					'izin'		=> (request()->izin[$anggota_rombel_id]) ? request()->izin[$anggota_rombel_id] : 0,
-					'alpa'		=> (request()->alpa[$anggota_rombel_id]) ? request()->alpa[$anggota_rombel_id] : 0,
+					'sakit' 	=> $angka(request()->sakit[$anggota_rombel_id] ?? null),
+					'izin'		=> $angka(request()->izin[$anggota_rombel_id] ?? null),
+					'alpa'		=> $angka(request()->alpa[$anggota_rombel_id] ?? null),
 					'last_sync'	=> now(),
 				]
 			);
@@ -446,6 +472,7 @@ class WalasController extends Controller
         $data = [
             'merdeka' => ($rombel) ? merdeka($rombel->kurikulum->nama_kurikulum) : FALSE,
             'data_siswa' => $data_siswa,
+            'nama_rombel' => $rombel?->nama, // nama berkas ZIP "Unduh semua"
             'rapor_pts' => config('erapor.rapor_pts'),
             'is_ppa' => is_ppa($rombel->semester_id),
             'is_new_ppa' => is_new_ppa($rombel->semester_id),

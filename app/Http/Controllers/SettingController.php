@@ -3,6 +3,11 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Hash;
+use App\Services\PasswordBawaan;
+use App\Services\DumpPostgres;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -92,6 +97,8 @@ class SettingController extends Controller
                 'url_dapodik' => get_setting('url_dapodik', request()->sekolah_id),
                 'token_dapodik' => get_setting('token_dapodik', request()->sekolah_id),
                 'logo_sekolah' => get_setting('logo_sekolah', request()->sekolah_id),
+                'logo_dinas' => get_setting('logo_dinas', request()->sekolah_id),
+                'kop_gambar' => get_setting('kop_gambar', request()->sekolah_id),
                 'bg_login' => get_setting('bg_login'),
                 'ttd_kepsek' => get_setting('ttd_kepsek', request()->sekolah_id, request()->semester_id),
                 'ttd_tinggi' => get_setting('ttd_tinggi', request()->sekolah_id, request()->semester_id),
@@ -115,6 +122,8 @@ class SettingController extends Controller
                 'zona' => 'required',
                 'photo' => 'nullable|image|mimes:jpg,jpeg,png|max:1024',
                 'bg_login' => 'nullable|image|mimes:jpg,jpeg,png|max:1024',
+                'logo_dinas' => 'nullable|image|mimes:jpg,jpeg,png|max:1024',
+                'kop_gambar' => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
                 'ttd_kepsek' => 'nullable|image|mimes:jpg,jpeg,png|max:1024',
                 'ttd_tinggi' => 'nullable|numeric',
                 'ttd_lebar' => 'nullable|numeric',
@@ -131,6 +140,12 @@ class SettingController extends Controller
                 'bg_login.image' => 'Kustom Background harus berupa berkas gambar',
                 'bg_login.mimes' => 'Kustom Background harus berekstensi (jpg, jpeg, png)',
                 'bg_login.max' => 'Kustom Background maksimal 1 MB.',
+                'logo_dinas.image' => 'Logo Dinas harus berupa berkas gambar',
+                'logo_dinas.mimes' => 'Logo Dinas harus berekstensi (jpg, jpeg, png)',
+                'logo_dinas.max' => 'Logo Dinas maksimal 1 MB.',
+                'kop_gambar.image' => 'Gambar Kop harus berupa berkas gambar',
+                'kop_gambar.mimes' => 'Gambar Kop harus berekstensi (jpg, jpeg, png)',
+                'kop_gambar.max' => 'Gambar Kop maksimal 2 MB.',
                 'ttd_kepsek.image' => 'File TTD Kepala Sekolah harus berupa berkas gambar',
                 'ttd_kepsek.mimes' => 'File TTD Kepala harus berekstensi (jpg, jpeg, png)',
                 'ttd_kepsek.max' => 'File TTD Kepala maksimal 1 MB.',
@@ -258,6 +273,21 @@ class SettingController extends Controller
                     'value' => '/storage/images/'.basename($bg_login),
                 ]
             );
+        }
+        // Kop Transkrip Nilai (per sekolah, tanpa semester): Logo Dinas (kiri kop otomatis) & Gambar Kop jadi.
+        foreach(['logo_dinas', 'kop_gambar'] as $kunci){
+            if($request->hasFile($kunci)){
+                $berkas = $request->file($kunci)->store('images', 'public');
+                Setting::updateOrCreate(
+                    [
+                        'key' => $kunci,
+                        'sekolah_id' => request()->sekolah_id,
+                    ],
+                    [
+                        'value' => '/storage/images/'.basename($berkas),
+                    ]
+                );
+            }
         }
         if($request->ttd_kepsek){
             $ttd_kepsek = $request->ttd_kepsek->store('images', 'public');
@@ -389,33 +419,133 @@ class SettingController extends Controller
         return response()->json($data);
     }
     public function reset_setting(){
-        Setting::where('key', request()->data)->delete();
+        // sekolah_id dikirim oleh setelan per sekolah (logo dinas, gambar kop) agar sekolah lain tidak ikut terhapus.
+        Setting::where('key', request()->data)
+            ->when(request()->sekolah_id, fn ($query) => $query->where('sekolah_id', request()->sekolah_id))
+            ->delete();
     }
+    /**
+     * Daftar pengguna /pengaturan/pengguna.
+     * Dulu filter sekolah+peran (subquery peran ber-team) diulang 5× di pencarian dengan OR tak dikelompokkan
+     * (filter Jenis Pengguna pun hanya berlaku pada cabang email), dan cocok-tidaknya password bawaan dihitung
+     * dengan bcrypt DI BROWSER per baris tiap render → halaman macet saat mengetik. Kini filter dipasang sekali,
+     * pencarian dikelompokkan, dan status password bawaan dihitung di server (di-cache per hash) tanpa
+     * mengirim hash password ke browser.
+     */
     public function users(){
-        $team = Team::where('name', request()->periode_aktif)->first();
-        $where = function($query){
-            $query->whereHasRole(['guru', 'siswa', 'tu'], request()->periode_aktif);
-            $query->where('sekolah_id', request()->sekolah_id);
-        };
+        $periode = request()->periode_aktif;
+        $team = Team::where('name', $periode)->first();
+        $cari = trim((string) request()->q);
+        $peran = request()->role_id;
+        $urut = in_array(request()->sortby, ['name', 'email', 'nuptk', 'nisn'], true) ? request()->sortby : 'name';
+        $arah = strtolower((string) request()->sortbydesc) === 'desc' ? 'desc' : 'asc';
         $data = User::with(['roles' => function($query) use ($team){
-            $query->wherePivot('team_id', $team->id);
-        }])->where($where)->orderBy(request()->sortby, request()->sortbydesc)
-        ->when(request()->q, function($query) use ($where){
-            $query->where($where);
-            $query->where('name', 'ILIKE', '%' . request()->q . '%');
-            $query->orWhere('nuptk', 'ILIKE', '%' . request()->q . '%');
-            $query->where($where);
-            $query->orWhere('nisn', 'ILIKE', '%' . request()->q . '%');
-            $query->where($where);
-            $query->orWhere('email', 'ILIKE', '%' . request()->q . '%');
-            $query->where($where);
-        })->when(request()->role_id, function($query) {
-            if(request()->role_id !== 'all'){
-                $query->whereHasRole(request()->role_id, request()->periode_aktif);
-            }
-        })->paginate(request()->per_page);
+            $query->wherePivot('team_id', $team?->id);
+        }])->where('sekolah_id', request()->sekolah_id)
+        ->whereHasRole(['guru', 'siswa', 'tu'], $periode)
+        ->when($peran && $peran !== 'all', fn ($query) => $query->whereHasRole($peran, $periode))
+        ->when($cari !== '', function($query) use ($cari){
+            $pola = '%' . $cari . '%';
+            $query->where(fn ($q) => $q->where('name', 'ILIKE', $pola)->orWhere('nuptk', 'ILIKE', $pola)
+                ->orWhere('nisn', 'ILIKE', $pola)->orWhere('email', 'ILIKE', $pola));
+        })->orderBy($urut, $arah)->paginate(request()->per_page);
+        $data->getCollection()->each(function ($user) {
+            $user->password_bawaan = $this->passwordBawaan($user->password, $user->default_password);
+            $user->makeHidden('password');
+        });
         $roles = Role::whereNotIn('id', [1,2,6])->get();
         return response()->json(['status' => 'success', 'data' => $data, 'roles' => $roles]);
+    }
+    /** Lihat App\Services\PasswordBawaan (dipakai juga /referensi/peserta-didik). */
+    private function passwordBawaan(?string $hash, ?string $bawaan): bool {
+        return PasswordBawaan::cek($hash, $bawaan);
+    }
+    /**
+     * Admin masuk sebagai guru (dari /pengaturan/pengguna) tanpa tahu password guru.
+     * Hanya admin periode aktif, hanya akun guru (guru_id terisi) di sekolah yang sama.
+     * Mengembalikan payload sama persis dengan login biasa (token Sanctum baru milik guru);
+     * frontend menyimpan sesi admin di localStorage "adminAsal" agar bisa "Kembali ke Admin".
+     */
+    public function login_sebagai(){
+        $semester = Semester::find(request()->semester_id);
+        $admin = request()->user();
+        if(!$semester || !$admin->hasRole('admin', $semester->nama)){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Hanya Administrator yang boleh masuk sebagai pengguna lain.',
+            ], 403);
+        }
+        $target = User::where('user_id', request()->user_id)
+            ->where('sekolah_id', $admin->sekolah_id)
+            ->whereNotNull('guru_id')
+            ->first();
+        if(!$target){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Pengguna bukan guru di sekolah ini.',
+            ], 422);
+        }
+        Log::info('Admin masuk sebagai guru', [
+            'admin' => $admin->email,
+            'guru' => $target->email,
+            'ip' => request()->ip(),
+        ]);
+        return response()->json(app(AuthController::class)->loggedUser($target));
+    }
+    /**
+     * Satu password default untuk SEMUA akun PTK (guru/TU periode aktif, guru_id terisi) di sekolah admin.
+     * password, password_dapo & default_password diisi sama → kolom Password di /pengaturan/pengguna menampilkannya.
+     * Akun admin yang sedang memakai halaman ini tidak ikut diubah. Hash dibuat sekali lalu satu UPDATE.
+     */
+    public function password_ptk(){
+        $semester = Semester::find(request()->semester_id);
+        $admin = request()->user();
+        if(!$semester || !$admin->hasRole('admin', $semester->nama)){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Hanya Administrator yang boleh mengubah password PTK.',
+            ], 403);
+        }
+        $validasi = validator(request()->all(), [
+            'password' => ['required', 'string', 'min:6', 'max:50', 'regex:/^\S+$/'],
+        ], [
+            'password.required' => 'Password default wajib diisi.',
+            'password.min' => 'Password default minimal 6 karakter.',
+            'password.max' => 'Password default maksimal 50 karakter.',
+            'password.regex' => 'Password default tidak boleh mengandung spasi.',
+        ]);
+        if($validasi->fails()){
+            return response()->json([
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => $validasi->errors()->first(),
+            ], 422);
+        }
+        $password = request()->password;
+        $jumlah = User::where('sekolah_id', $admin->sekolah_id)
+            ->whereNotNull('guru_id')
+            ->where('user_id', '<>', $admin->user_id)
+            ->whereHasRole(['guru', 'tu'], $semester->nama)
+            ->update([
+                'password' => bcrypt($password),
+                'password_dapo' => md5($password),
+                'default_password' => $password,
+            ]);
+        Log::info('Password default PTK diterapkan', [
+            'admin' => $admin->email,
+            'jumlah' => $jumlah,
+            'ip' => request()->ip(),
+        ]);
+        return response()->json([
+            'color' => $jumlah ? 'success' : 'warning',
+            'title' => $jumlah ? 'Berhasil!' : 'Tidak ada perubahan',
+            'text' => $jumlah
+                ? "Password default diterapkan ke {$jumlah} akun PTK."
+                : 'Tidak ada akun PTK di periode ini.',
+        ]);
     }
     public function detil_user(){
         $team = Team::where('name', request()->periode_aktif)->first();
@@ -425,6 +555,8 @@ class SettingController extends Controller
         if($user->guru_id){
             $roles = Role::select('id as value', 'display_name as text')->whereIn('name', ['waka', 'kaprog', 'internal'])->orderBy('id')->get();
         }
+        $user->password_bawaan = $this->passwordBawaan($user->password, $user->default_password);
+        $user->makeHidden('password');
         $collection = collect($user_roles);
         $sorted = $collection->sortBy('name', SORT_NATURAL);
         $data = [
@@ -741,27 +873,51 @@ class SettingController extends Controller
         ];
         return response()->json($data);
     }
+    /**
+     * Backup database. Dua jalur, otomatis:
+     * 1. pg_dump (spatie/laravel-backup) bila PHP boleh menjalankan program (proc_open) dan pg_dump berhasil —
+     *    umumnya Windows/instalasi bawaan.
+     * 2. Selain itu (mis. Linux aaPanel yang mematikan proc_open, atau pg_dump tak ditemukan) → App\Services\DumpPostgres:
+     *    dump SQL lengkap murni PHP, ZIP berformat sama sehingga tampil di daftar backup yang sama.
+     */
     public function proses_backup(){
         Storage::deleteDirectory('app/backup-temp');
-        $exitCode = Artisan::call('backup:run --only-db --disable-notifications');
-        $output = Artisan::output();
-        $array = Str::of($output)->explode("\r\n")->all();
-        $filteredArray = collect($array)->reject(function ($value) {
-            return Str::contains($value, '#');
-        })->all();
-        $uniqueArray = collect($filteredArray)->unique()->all();
-        $final = array_filter($uniqueArray);
-        if ($exitCode === 0) {
+        $catatan = [];
+        if(function_exists('proc_open')){
+            try {
+                $exitCode = Artisan::call('backup:run --only-db --disable-notifications');
+                $output = Artisan::output();
+                $final = array_filter(collect(Str::of($output)->explode("\r\n")->all())->reject(function ($value) {
+                    return Str::contains($value, '#');
+                })->unique()->all());
+                if ($exitCode === 0) {
+                    return response()->json([
+                        'message' => 'Backup berhasil dijalankan',
+                        'output' => $final,
+                        'exitCode' => $exitCode,
+                    ]);
+                }
+                $catatan[] = 'pg_dump gagal, dialihkan ke backup PHP.';
+            } catch (\Throwable $e) {
+                $catatan[] = 'pg_dump tidak bisa dijalankan, dialihkan ke backup PHP.';
+            }
+        }
+        try {
+            $hasil = app(DumpPostgres::class)->backupZip(storage_path('app/private/'.$this->folder));
             return response()->json([
-                'message' => 'Backup berhasil dijalankan', 
-                'output' => $final,
-                'exitCode' => $exitCode,
+                'message' => 'Backup berhasil dijalankan',
+                'output' => array_merge($catatan, [
+                    'Database: '.$hasil['tabel'].' tabel, '.$hasil['view'].' view, '.number_format($hasil['baris'], 0, ',', '.').' baris data.',
+                    'Berkas: '.basename($hasil['zip']).' ('.number_format($hasil['ukuran'] / 1048576, 1, ',', '.').' MB).',
+                ]),
+                'exitCode' => 0,
             ]);
-        } else {
+        } catch (\Throwable $e) {
+            Log::error('Backup database (PHP) gagal', ['error' => $e->getMessage()]);
             return response()->json([
-                'message' => 'Backup gagal dijalankan', 
-                'output' => $final,
-                'exitCode' => $exitCode,
+                'message' => 'Backup gagal dijalankan',
+                'output' => array_merge($catatan, [$e->getMessage()]),
+                'exitCode' => 1,
             ]);
         }
     }
