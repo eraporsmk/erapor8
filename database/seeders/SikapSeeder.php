@@ -2,12 +2,15 @@
 
 namespace Database\Seeders;
 
+use Database\Seeders\Concerns\KosongkanTabelAman;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use App\Models\Sikap;
 
 class SikapSeeder extends Seeder
 {
+    use KosongkanTabelAman;
+
     /**
      * Run the database seeds.
      *
@@ -155,7 +158,7 @@ class SikapSeeder extends Seeder
 				),
 			),
 		);
-		DB::table('ref.sikap')->truncate();
+		$this->kosongkanTabel('ref.sikap');
 		foreach($insert_sikap as $sikap){
 			$induk = Sikap::create([
 				'butir_sikap'	=> $sikap['butir_sikap'],

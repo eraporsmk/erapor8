@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use Database\Seeders\Concerns\KosongkanTabelAman;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Eloquent;
@@ -9,6 +10,8 @@ use File;
 
 class StatusKepegawaianSeeder extends Seeder
 {
+    use KosongkanTabelAman;
+
     /**
      * Run the database seeds.
      *
@@ -16,7 +19,7 @@ class StatusKepegawaianSeeder extends Seeder
      */
     public function run()
     {
-        DB::table('ref.status_kepegawaian')->truncate();
+        $this->kosongkanTabel('ref.status_kepegawaian');
         $json = File::get('database/data/status_kepegawaian.json');
 		$data = json_decode($json);
         foreach($data as $obj){

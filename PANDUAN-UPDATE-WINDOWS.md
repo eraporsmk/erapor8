@@ -4,9 +4,10 @@ Untuk e-Rapor yang dipasang dengan installer Windows, di folder `C:\eRaporSMK\da
 
 ---
 
-## 1. Backup dulu
+## 1. Backup dulu (sangat disarankan)
 
 Login sebagai **Admin** → **Pengaturan** → **Backup/Restore Database** → klik **Backup**.
+Simpan juga salinan berkas backup di flashdisk atau Google Drive.
 
 ## 2. Jalankan update
 
@@ -25,6 +26,66 @@ php artisan app:update
 3. Buka e-Rapor di browser, tekan **Ctrl + F5**.
 
 Selesai. Lakukan langkah 1–2 setiap kali ada pembaruan.
+
+---
+
+## Pengaman data saat update
+
+`php artisan app:update` melindungi database secara otomatis:
+
+- Selama update, e-Rapor menampilkan **"sedang pemeliharaan"** supaya tidak ada yang sedang input nilai. Setelah
+  selesai (berhasil maupun gagal) e-Rapor dibuka kembali otomatis.
+- Semua perubahan database dijalankan sekaligus. Jika ada **error**, atau ada **data yang berkurang** (misalnya data
+  siswa atau akun pengguna terhapus), update **dibatalkan** dan database **kembali persis seperti sebelum update**.
+- Semester aktif diatur otomatis sesuai tanggal: **Juli–Desember = Ganjil**, **Januari–Juni = Genap**. Jika perlu
+  semester lain, ubah di **Pengaturan → Umum → Periode Aktif**.
+- Riwayat setiap update tercatat di `storage\logs\update.log`.
+
+### Mencoba update tanpa risiko
+
+Untuk memastikan update baru aman sebelum dijalankan sungguhan:
+
+```
+php artisan app:update --uji
+```
+
+Semua langkah update dijalankan lalu **dibatalkan semuanya**, jadi tidak ada yang tersimpan. Jika muncul
+**"UJI SELESAI: update ini AMAN dijalankan"**, lanjutkan dengan `php artisan app:update`.
+
+### Jika muncul "UPDATE GAGAL"
+
+```
+ UPDATE GAGAL
+  Langkah : Cek data
+  Masalah : Ada data yang berkurang:
+            - Tabel users berkurang dari 1.234 menjadi 0
+  Status  : SEMUA perubahan database DIBATALKAN. Data Anda aman, sama seperti sebelum update.
+```
+
+1. **Data Anda aman.** Database sudah dikembalikan seperti sebelum update.
+2. **Jangan ulangi update.** Salin (foto) pesan tersebut dan laporkan ke pengembang.
+3. Aplikasi tetap bisa dipakai. Jika ada halaman yang error karena kode sudah versi baru tetapi database masih versi
+   lama, teknisi dapat mengembalikan kode ke versi sebelum `git pull`:
+   ```
+   git reset --hard ORIG_HEAD
+   ```
+
+### Jika update terputus (CMD ditutup, mati listrik)
+
+Database tidak berubah (perubahan yang belum selesai dibatalkan otomatis oleh PostgreSQL), tetapi e-Rapor bisa
+tertahan di tampilan "sedang pemeliharaan". Buka kembali dengan:
+
+```
+cd C:\eRaporSMK\dataweb
+php artisan up
+```
+
+lalu ulangi `php artisan app:update`.
+
+### Jangan jalankan perintah ini di e-Rapor yang sudah berisi data
+
+`php artisan db:seed`, `php artisan migrate:fresh`, `php artisan migrate:refresh`, `php artisan db:wipe`.
+Perintah tersebut hanya untuk instalasi baru dan bisa mengosongkan database.
 
 ---
 

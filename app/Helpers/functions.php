@@ -1,6 +1,7 @@
 <?php
 set_time_limit(0);
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Str;
@@ -232,7 +233,9 @@ function prepare_send($str){
     return rawurlencode(base64_encode(gzcompress(encryptor(serialize($str)))));
 }
 function prepare_receive($str){
-    return unserialize(decryptor(gzuncompress(base64_decode(rawurldecode($str)))));
+    // allowed_classes = false: isi kiriman berupa teks JSON. Tanpa ini, data kiriman bisa membuat objek PHP apa pun
+    // (PHP object injection) — kunci API sinkron hanyalah sekolah_id, jadi jalur ini harus aman sendiri.
+    return unserialize(decryptor(gzuncompress(base64_decode(rawurldecode($str)))), ['allowed_classes' => false]);
 }
 function encryptor($str){
     return $str;
@@ -504,7 +507,110 @@ function status_kenaikan($status){
     }
     return $status_teks;
 }
+/*
+|--------------------------------------------------------------------------
+| Pembantu sinkron Dapodik (dipakai fungsi simpan_* di bawah & SinkronisasiController::synchronizer)
+|--------------------------------------------------------------------------
+| 1. Kerja sekali per kiriman: guru, wilayah, mapel, jurusan, kurikulum yang sama muncul puluhan kali dalam satu
+|    kiriman (mis. tiap pembelajaran membawa data gurunya). Cukup disimpan sekali → kiriman ribuan data jauh lebih cepat.
+| 2. Data sama, ID baru: bila di Dapodik data dihapus lalu dibuat ulang (siswa dikeluarkan lalu dimasukkan lagi,
+|    mapel/rombel/ekskul dibuat ulang), ID-nya berganti dan dulu sinkron MENAMBAH baris → data dobel. Kini baris lama
+|    diganti ID-nya ke ID baru; nilai, absensi, catatan & data turunan lain ikut pindah lewat ON UPDATE CASCADE.
+| 3. Data yang dilewati (mis. rombel belum disinkron) dicatat supaya tidak hilang diam-diam.
+*/
+
+/** Penyimpanan sementara selama satu request sinkron. */
+function &sinkron_memo(): array {
+    static $memo = ['sekali' => [], 'rombel' => [], 'lewati' => []];
+    return $memo;
+}
+/** Jalankan $simpan sekali saja untuk ($jenis, $id) dalam satu request; berikutnya pakai hasil yang sama. */
+function sinkron_sekali(string $jenis, $id, callable $simpan){
+    if($id === NULL || $id === ''){
+        return $simpan();
+    }
+    $memo = &sinkron_memo();
+    $kunci = $jenis.'|'.$id;
+    if(!array_key_exists($kunci, $memo['sekali'])){
+        $memo['sekali'][$kunci] = $simpan();
+    }
+    return $memo['sekali'][$kunci];
+}
+/** Lupakan semua yang diingat (wajib setelah sebuah data gagal & di-rollback: yang "sudah disimpan" bisa ikut batal). */
+function sinkron_lupakan(): void {
+    $memo = &sinkron_memo();
+    $memo['sekali'] = [];
+    $memo['rombel'] = [];
+}
+/** Rombel dari database (diingat selama request). NULL bila belum ada. */
+function sinkron_rombel($rombongan_belajar_id){
+    if(!$rombongan_belajar_id){
+        return NULL;
+    }
+    $memo = &sinkron_memo();
+    if(!isset($memo['rombel'][$rombongan_belajar_id])){
+        $rombel = RombonganBelajar::find($rombongan_belajar_id);
+        if(!$rombel){
+            return NULL; // tidak diingat: bisa jadi rombel disimpan belakangan di request yang sama
+        }
+        $memo['rombel'][$rombongan_belajar_id] = $rombel;
+    }
+    return $memo['rombel'][$rombongan_belajar_id];
+}
+/** Catat data yang dilewati beserta alasannya (dilaporkan oleh synchronizer & ke log). */
+function sinkron_lewati(string $alasan): void {
+    $memo = &sinkron_memo();
+    $memo['lewati'][] = $alasan;
+}
+/** Ambil lalu kosongkan daftar data yang dilewati. */
+function sinkron_ambil_lewati(): array {
+    $memo = &sinkron_memo();
+    $lewati = $memo['lewati'];
+    $memo['lewati'] = [];
+    return $lewati;
+}
+/** Hanya baris yang tidak ikut disinkron 10 menit terakhir: dua data yang sama-sama masih dikirim Dapodik tidak digabung. */
+function sinkron_belum_disentuh($query){
+    return $query->where(function($q){
+        $q->whereNull('updated_at')->orWhere('updated_at', '<', Carbon::now()->subMinutes(10));
+    });
+}
+/**
+ * Data sama, ID baru dari Dapodik → ganti ID baris lama menjadi ID baru (bukan menambah baris). Semua tabel turunan
+ * ikut pindah lewat ON UPDATE CASCADE; $tabelTanpaRelasi diperbarui manual. Berjalan dalam savepoint: bila gagal
+ * (mis. dapodik.matev_rapor ber-RESTRICT) perubahan dibatalkan, dicatat, dan sinkron lanjut seperti biasa.
+ */
+function sinkron_ganti_id(string $model, string $lama, string $baru, array $kolom = [], array $tabelTanpaRelasi = []): bool {
+    $contoh = new $model;
+    $pk = $contoh->getKeyName();
+    try {
+        DB::transaction(function() use ($contoh, $pk, $lama, $baru, $kolom, $tabelTanpaRelasi){
+            DB::table($contoh->getTable())->where($pk, $lama)->update(array_merge([$pk => $baru], $kolom));
+            foreach($tabelTanpaRelasi as $tabel){
+                if(\Illuminate\Support\Facades\Schema::hasTable($tabel)){
+                    DB::table($tabel)->where($pk, $lama)->update([$pk => $baru]);
+                }
+            }
+        });
+    } catch (\Throwable $e) {
+        Log::warning('Sinkron: data sama dengan ID baru TIDAK bisa digabung, baris baru dibuat', [
+            'tabel' => $contoh->getTable(), 'id_lama' => $lama, 'id_baru' => $baru, 'error' => $e->getMessage(),
+        ]);
+        return false;
+    }
+    $memo = &sinkron_memo();
+    $memo['rombel'] = [];
+    Log::info('Sinkron: data sama dengan ID baru dari Dapodik digabung (data turunan ikut pindah)', [
+        'tabel' => $contoh->getTable(), 'id_lama' => $lama, 'id_baru' => $baru,
+    ]);
+    return true;
+}
 function update_wilayah($wilayah){
+    return sinkron_sekali('wilayah', $wilayah->kode_wilayah ?? NULL, function() use ($wilayah){
+        return tulis_wilayah($wilayah);
+    });
+}
+function tulis_wilayah($wilayah){
     $data = MstWilayah::updateOrCreate(
         [
             'kode_wilayah' => $wilayah->kode_wilayah,
@@ -576,13 +682,24 @@ function array_to_object($array) {
    return $obj;
 }
 function simpan_ptk($data){
+    if(!$data){
+        return NULL;
+    }
+    $data = array_to_object($data);
+    // Guru yang sama terbawa di setiap pembelajarannya: cukup disimpan sekali per kiriman.
+    return sinkron_sekali('ptk', $data->ptk_id ?? NULL, function() use ($data){
+        return tulis_ptk($data);
+    });
+}
+function tulis_ptk($data){
     if($data){
-        $data = array_to_object($data);
         proses_wilayah($data->wilayah, TRUE);
-        $random = Str::random(6);
-        $data->email = ($data->email) ? $data->email : strtolower($random).'@erapor-smk.net';
+        // Dapodik kosong → pertahankan email/NUPTK yang sudah ada. Dulu dibuat ACAK BARU setiap sinkron, sehingga
+        // email & NUPTK guru (dipakai untuk login) berubah terus.
+        $lama = Ptk::withTrashed()->find($data->ptk_id);
+        $data->email = ($data->email) ? $data->email : (($lama && $lama->email) ? $lama->email : strtolower(Str::random(6)).'@erapor-smk.net');
         $data->email = strtolower($data->email);
-        $data->nuptk = ($data->nuptk) ? $data->nuptk : mt_rand();
+        $data->nuptk = ($data->nuptk) ? $data->nuptk : (($lama && $lama->nuptk) ? $lama->nuptk : mt_rand());
         $jenis_ptk_id = 0;
         $create_guru = Ptk::withTrashed()->updateOrCreate(
             [
@@ -628,6 +745,15 @@ function simpan_ptk($data){
     }
 }
 function insert_jurusan($data){
+    if(!$data){
+        return;
+    }
+    sinkron_sekali('jurusan', $data->jurusan_id ?? NULL, function() use ($data){
+        tulis_jurusan($data);
+        return TRUE;
+    });
+}
+function tulis_jurusan($data){
     $jurusan_induk = NULL;
     if($data->jurusan_induk){
         $jurusan_induk = Jurusan::find($data->jurusan_induk);
@@ -652,6 +778,15 @@ function insert_jurusan($data){
     );
 }
 function insert_kurikulum($data){
+    if(!$data){
+        return;
+    }
+    sinkron_sekali('kurikulum', $data->kurikulum_id ?? NULL, function() use ($data){
+        tulis_kurikulum($data);
+        return TRUE;
+    });
+}
+function tulis_kurikulum($data){
     $jurusan = NULL;
     if($data->jurusan_id){
         $jurusan = Jurusan::find($data->jurusan_id);
@@ -673,8 +808,10 @@ function insert_kurikulum($data){
     );
 }
 function insert_jurusan_sp($data){
-    $find = Jurusan::find($data->jurusan_id);
-    if($find){
+    if(!$data || !Jurusan::find($data->jurusan_id)){
+        return; // tidak diingat: jurusan bisa saja disimpan belakangan
+    }
+    sinkron_sekali('jurusan_sp', $data->jurusan_sp_id ?? NULL, function() use ($data){
         JurusanSp::withTrashed()->updateOrCreate(
             [
                 'jurusan_sp_id' => $data->jurusan_sp_id,
@@ -688,7 +825,8 @@ function insert_jurusan_sp($data){
                 'deleted_at' => NULL,
             ]
         );
-    }
+        return TRUE;
+    });
 }
 function insert_rombel($data){
     $jurusan = NULL;
@@ -701,7 +839,26 @@ function insert_rombel($data){
     if(isset($data->Soft_delete)){
         $soft_delete = ($data->Soft_delete) ? now() : NULL;
     } else {
-        $soft_delete = ($data->soft_delete) ? now() : NULL;
+        $soft_delete = ($data->soft_delete ?? NULL) ? now() : NULL;
+    }
+    $jurusan_sp_id = ($jurusan_sp) ? $data->jurusan_sp_id : NULL;
+    // Rombel dibuat ulang di Dapodik (ID baru, nama/tingkat/jenis/semester/jurusan sama) → pakai baris lama dengan ID
+    // baru: anggota, pembelajaran & nilainya ikut pindah. Dulu: baris baru (dobel) lalu yang lama disembunyikan
+    // beserta nilainya.
+    if(!$soft_delete && in_array((int) $data->jenis_rombel, [1, 16, 51], true)
+        && !RombonganBelajar::withTrashed()->whereKey($data->rombongan_belajar_id)->exists()){
+        $lama = sinkron_belum_disentuh(RombonganBelajar::withTrashed()
+            ->where('sekolah_id', request()->sekolah_id)
+            ->where('semester_id', $data->semester_id)
+            ->where('jenis_rombel', $data->jenis_rombel)
+            ->where('tingkat', $data->tingkat_pendidikan_id)
+            ->where('jurusan_sp_id', $jurusan_sp_id)
+            ->whereRaw('lower(trim(nama)) = ?', [mb_strtolower(trim($data->nama))]))
+            ->orderByRaw('deleted_at is not null')->orderByDesc('updated_at')
+            ->value('rombongan_belajar_id');
+        if($lama){
+            sinkron_ganti_id(RombonganBelajar::class, $lama, $data->rombongan_belajar_id, ['rombel_id_dapodik' => $data->rombongan_belajar_id], ['rombel_4_tahun']);
+        }
     }
     $rombel = RombonganBelajar::withTrashed()->updateOrCreate(
         [
@@ -711,7 +868,7 @@ function insert_rombel($data){
             'sekolah_id' => request()->sekolah_id,
             'semester_id' => $data->semester_id,
             'jurusan_id' => ($jurusan) ? $data->jurusan_sp->jurusan_id : NULL,
-            'jurusan_sp_id' => ($jurusan_sp) ? $data->jurusan_sp_id : NULL,
+            'jurusan_sp_id' => $jurusan_sp_id,
             'kurikulum_id' => $data->kurikulum_id,
             'nama' => $data->nama,
             'guru_id' => $data->ptk_id,
@@ -723,7 +880,11 @@ function insert_rombel($data){
             'deleted_at' => NULL,
         ]
     );
-    hapus_rombel_ganda($rombel);
+    // Sama dengan Dapodik.php: rombel yang sudah DIHAPUS di Dapodik tidak boleh menyingkirkan rombel aktif bernama
+    // sama (rombel asli berisi siswa bisa ikut tersingkir → siswanya hilang dari daftar).
+    if(!$soft_delete){
+        hapus_rombel_ganda($rombel);
+    }
 }
 /**
  * Rombel GANDA dari sinkron Dapodik: bila rombel dihapus lalu dibuat ulang di Dapodik, ID-nya baru, sehingga
@@ -739,18 +900,28 @@ function hapus_rombel_ganda($rombel){
     if(!$rombel || !in_array((int) $rombel->jenis_rombel, [1, 16], true)){
         return 0;
     }
-    $ganda = RombonganBelajar::where('sekolah_id', $rombel->sekolah_id)
+    $ganda = sinkron_belum_disentuh(RombonganBelajar::where('sekolah_id', $rombel->sekolah_id)
         ->where('semester_id', $rombel->semester_id)
         ->where('jenis_rombel', $rombel->jenis_rombel)
         ->where('tingkat', $rombel->tingkat)
         ->whereRaw('lower(trim(nama)) = ?', [mb_strtolower(trim($rombel->nama))])
-        ->where('rombongan_belajar_id', '<>', $rombel->rombongan_belajar_id)
-        ->where(function($query){
-            $query->whereNull('updated_at')->orWhere('updated_at', '<', Carbon::now()->subMinutes(10));
-        })
+        ->where('rombongan_belajar_id', '<>', $rombel->rombongan_belajar_id))
         ->get();
+    $disingkirkan = 0;
     foreach($ganda as $lama){
+        // Rombel ganda yang masih berisi siswa TIDAK disembunyikan: nilai di dalamnya ikut tersembunyi. Biasanya
+        // sudah digabung oleh insert_rombel; sisanya dilaporkan `php artisan sinkron:cek-ganda` untuk admin.
+        if(AnggotaRombel::where('rombongan_belajar_id', $lama->rombongan_belajar_id)->exists()){
+            Log::warning('Sinkron Dapodik: rombel ganda berisi siswa, tidak disingkirkan', [
+                'nama' => $lama->nama,
+                'semester_id' => $lama->semester_id,
+                'rombel_lama' => $lama->rombongan_belajar_id,
+                'rombel_baru' => $rombel->rombongan_belajar_id,
+            ]);
+            continue;
+        }
         $lama->delete();
+        $disingkirkan++;
         Log::info('Sinkron Dapodik: rombel ganda disingkirkan', [
             'nama' => $lama->nama,
             'semester_id' => $lama->semester_id,
@@ -758,22 +929,17 @@ function hapus_rombel_ganda($rombel){
             'rombel_baru' => $rombel->rombongan_belajar_id,
         ]);
     }
-    return $ganda->count();
+    return $disingkirkan;
 }
 function simpan_rombel($data){
-    $data = array_to_object($data);
-    if($data->jurusan_sp){
-        insert_jurusan($data->jurusan_sp->jurusan);
-    }
-    insert_kurikulum($data->kurikulum);
-    insert_rombel($data);
+    simpan_rombongan_belajar($data);
 }
 function simpan_rombongan_belajar($data){
     $data = array_to_object($data);
-    if($data->jurusan_sp){
-        insert_jurusan($data->jurusan_sp->jurusan);
+    if(!empty($data->jurusan_sp)){
+        insert_jurusan($data->jurusan_sp->jurusan ?? NULL);
     }
-    insert_kurikulum($data->kurikulum);
+    insert_kurikulum($data->kurikulum ?? NULL);
     insert_rombel($data);
 }
 function simpan_mapel($data){
@@ -794,53 +960,91 @@ function simpan_mapel($data){
     );
 }
 function insert_mata_pelajaran($data){
-    if($data && $data->jurusan_id){
-        $jurusan = Jurusan::find($data->jurusan_id);
-        if($jurusan){
-            simpan_mapel($data);
-        }
-    } else {
-        simpan_mapel($data);
+    if(!$data){
+        return;
     }
+    if($data->jurusan_id && !Jurusan::find($data->jurusan_id)){
+        return; // tidak diingat: jurusan bisa saja disimpan belakangan
+    }
+    // Mapel yang sama terbawa di setiap pembelajaran: cukup disimpan sekali per kiriman.
+    sinkron_sekali('mapel', $data->mata_pelajaran_id ?? NULL, function() use ($data){
+        simpan_mapel($data);
+        return TRUE;
+    });
 }
 function simpan_pembelajaran($data){
     $data = array_to_object($data);
-    $find = RombonganBelajar::find($data->rombongan_belajar_id);
-    simpan_ptk($data->ptk_terdaftar);
-    insert_mata_pelajaran($data->mata_pelajaran);
-    if($find){
-        Pembelajaran::withTrashed()->updateOrCreate(
-            [
-                'pembelajaran_id' => $data->pembelajaran_id
-            ],
-            [
-                'pembelajaran_id_dapodik' => $data->pembelajaran_id,
-                'induk_pembelajaran_id' => $data->induk_pembelajaran_id,
-                'semester_id' => $data->semester_id,
-                'sekolah_id'				=> request()->sekolah_id,
-                'rombongan_belajar_id'		=> $data->rombongan_belajar_id,
-                'guru_id'					=> $data->ptk_terdaftar->ptk_id,
-                'mata_pelajaran_id'			=> $data->mata_pelajaran_id,
-                'nama_mata_pelajaran'		=> $data->nama_mata_pelajaran,
-                'kkm'						=> 0,
-                'is_dapodik'				=> 1,
-                'last_sync'					=> Carbon::now()->subDays(30),
-                'deleted_at'                => NULL,
-            ]
-        );
-        foreach($data->sub_mapel as $sup){
-            simpan_pembelajaran($sup);
-        }    
+    if(!sinkron_rombel($data->rombongan_belajar_id)){
+        sinkron_lewati('Pembelajaran '.($data->nama_mata_pelajaran ?? $data->pembelajaran_id).': rombel belum disinkron');
+        return;
+    }
+    simpan_ptk($data->ptk_terdaftar ?? NULL);
+    insert_mata_pelajaran($data->mata_pelajaran ?? NULL);
+    $guru_id = $data->ptk_terdaftar->ptk_id ?? NULL;
+    $induk = $data->induk_pembelajaran_id ?? NULL;
+    // Mapel dihapus lalu dibuat ulang di Dapodik (ID baru; rombel, mapel, guru & induk sama) → pakai baris lama dengan
+    // ID baru: TP, nilai & capaian ikut pindah. Dulu: mapel dobel di rombel, nilai tertinggal di yang lama.
+    if(!Pembelajaran::withTrashed()->whereKey($data->pembelajaran_id)->exists()){
+        $lama = sinkron_belum_disentuh(Pembelajaran::withTrashed()
+            ->where('rombongan_belajar_id', $data->rombongan_belajar_id)
+            ->where('mata_pelajaran_id', $data->mata_pelajaran_id)
+            ->where('guru_id', $guru_id)
+            ->where('induk_pembelajaran_id', $induk))
+            ->orderByRaw('deleted_at is not null')->orderByDesc('updated_at')
+            ->value('pembelajaran_id');
+        if($lama){
+            sinkron_ganti_id(Pembelajaran::class, $lama, $data->pembelajaran_id, ['pembelajaran_id_dapodik' => $data->pembelajaran_id]);
+        }
+    }
+    Pembelajaran::withTrashed()->updateOrCreate(
+        [
+            'pembelajaran_id' => $data->pembelajaran_id
+        ],
+        [
+            'pembelajaran_id_dapodik' => $data->pembelajaran_id,
+            'induk_pembelajaran_id' => $induk,
+            'semester_id' => $data->semester_id,
+            'sekolah_id'				=> request()->sekolah_id,
+            'rombongan_belajar_id'		=> $data->rombongan_belajar_id,
+            'guru_id'					=> $guru_id,
+            'mata_pelajaran_id'			=> $data->mata_pelajaran_id,
+            'nama_mata_pelajaran'		=> $data->nama_mata_pelajaran,
+            'kkm'						=> 0,
+            'is_dapodik'				=> 1,
+            'last_sync'					=> Carbon::now()->subDays(30),
+            'deleted_at'                => NULL,
+        ]
+    );
+    foreach(($data->sub_mapel ?? []) as $sup){
+        simpan_pembelajaran($sup);
     }
 }
 function simpan_anggota_rombel($data, $deleted_at){
+    $rombel = sinkron_rombel($data->rombongan_belajar_id);
+    if(!$rombel){
+        sinkron_lewati('Anggota rombel '.$data->anggota_rombel_id.': rombel belum disinkron');
+        return;
+    }
+    // Siswa dikeluarkan lalu dimasukkan lagi ke rombel yang sama di Dapodik (ID anggota baru) → pakai baris lama
+    // dengan ID baru: nilai, absensi & catatannya ikut pindah. Dulu: nama siswa muncul dua kali di kelas.
+    if(!AnggotaRombel::withTrashed()->whereKey($data->anggota_rombel_id)->exists()){
+        $lama = sinkron_belum_disentuh(AnggotaRombel::withTrashed()
+            ->where('rombongan_belajar_id', $data->rombongan_belajar_id)
+            ->where('peserta_didik_id', $data->peserta_didik_id))
+            ->orderByRaw('deleted_at is not null')->orderByDesc('updated_at')
+            ->value('anggota_rombel_id');
+        if($lama){
+            sinkron_ganti_id(AnggotaRombel::class, $lama, $data->anggota_rombel_id, ['anggota_rombel_id_dapodik' => $data->anggota_rombel_id]);
+        }
+    }
     AnggotaRombel::withTrashed()->updateOrCreate(
         [
             'anggota_rombel_id' => $data->anggota_rombel_id,
         ],
         [
             'sekolah_id' => request()->sekolah_id,
-            'semester_id' => request()->semester_id,
+            // Semester dari rombelnya, bukan dari semester login admin saat sinkron.
+            'semester_id' => $rombel->semester_id ?? request()->semester_id,
             'rombongan_belajar_id' => $data->rombongan_belajar_id,
             'peserta_didik_id' => $data->peserta_didik_id,
             'anggota_rombel_id_dapodik' => $data->anggota_rombel_id,
@@ -932,37 +1136,47 @@ function simpan_pd($data, $deleted_at){
         ]
     );
     if(isset($data->anggota_rombel)){
-        $find = RombonganBelajar::find($data->anggota_rombel->rombongan_belajar_id);
-        if($find){
-            simpan_anggota_rombel($data->anggota_rombel, $deleted_at);
-        }
+        simpan_anggota_rombel($data->anggota_rombel, $deleted_at); // rombel belum ada → dicatat sebagai dilewati
     }
 }
 function simpan_ekskul($data){
     $data = array_to_object($data);
-    insert_rombel($data->rombongan_belajar);
-    $find = Ptk::find($data->rombongan_belajar->ptk_id);
-    if($find){
-        Ekstrakurikuler::withTrashed()->updateOrCreate(
-            [
-                'ekstrakurikuler_id' => $data->id_kelas_ekskul,
-            ],
-            [
-                'id_kelas_ekskul' => $data->id_kelas_ekskul,
-                'semester_id' => request()->semester_id,
-                'sekolah_id'	=> request()->sekolah_id,
-                'guru_id' => $data->rombongan_belajar->ptk_id,
-                'nama_ekskul' => $data->nm_ekskul,
-                'is_dapodik' => 1,
-                'rombongan_belajar_id'	=> $data->rombongan_belajar_id,
-                'alamat_ekskul' => $data->rombongan_belajar->ruang?->nm_ruang ?? NULL, 
-                'last_sync'	=> Carbon::now()->subDays(30),
-                'deleted_at' => NULL,
-            ]
-        );
-    } else {
-        abort(500, 'Sinkronisasi Ekskul Gagal: Pembina (PTK) tidak ditemukan di database eRapor. ID PTK Dapodik: ' . ($data->rombongan_belajar->ptk_id ?? 'NULL') . ' | Nama Ekskul: ' . ($data->nm_ekskul ?? 'NULL') . ' | ID Ekskul: ' . ($data->id_kelas_ekskul ?? 'NULL') . '. Pastikan data Guru/PTK tersebut sudah disinkronkan ke eRapor terlebih dahulu.');
+    if(!Ptk::find($data->rombongan_belajar->ptk_id ?? NULL)){
+        // Dulu abort(500): SELURUH kiriman berhenti dan ekskul berikutnya tidak tersimpan. Kini hanya ekskul ini yang
+        // gagal (dilaporkan synchronizer), yang lain tetap masuk.
+        throw new \RuntimeException('Sinkronisasi Ekskul Gagal: Pembina (PTK) tidak ditemukan di database eRapor. ID PTK Dapodik: ' . ($data->rombongan_belajar->ptk_id ?? 'NULL') . ' | Nama Ekskul: ' . ($data->nm_ekskul ?? 'NULL') . ' | ID Ekskul: ' . ($data->id_kelas_ekskul ?? 'NULL') . '. Pastikan data Guru/PTK tersebut sudah disinkronkan ke eRapor terlebih dahulu.');
     }
+    insert_rombel($data->rombongan_belajar);
+    $rombel = sinkron_rombel($data->rombongan_belajar_id);
+    // Ekskul dibuat ulang di Dapodik: rombel ekskulnya sudah digabung oleh insert_rombel, ekskul lama pada rombel itu
+    // dipakai dengan ID baru (nilai ekskul ikut pindah). Dulu: ekskul dobel.
+    if(!Ekstrakurikuler::withTrashed()->whereKey($data->id_kelas_ekskul)->exists()){
+        $lama = sinkron_belum_disentuh(Ekstrakurikuler::withTrashed()
+            ->where('rombongan_belajar_id', $data->rombongan_belajar_id))
+            ->orderByRaw('deleted_at is not null')->orderByDesc('updated_at')
+            ->value('ekstrakurikuler_id');
+        if($lama){
+            sinkron_ganti_id(Ekstrakurikuler::class, $lama, $data->id_kelas_ekskul, ['id_kelas_ekskul' => $data->id_kelas_ekskul]);
+        }
+    }
+    Ekstrakurikuler::withTrashed()->updateOrCreate(
+        [
+            'ekstrakurikuler_id' => $data->id_kelas_ekskul,
+        ],
+        [
+            'id_kelas_ekskul' => $data->id_kelas_ekskul,
+            // Semester dari rombel ekskulnya, bukan dari semester login admin saat sinkron.
+            'semester_id' => $rombel->semester_id ?? request()->semester_id,
+            'sekolah_id'	=> request()->sekolah_id,
+            'guru_id' => $data->rombongan_belajar->ptk_id,
+            'nama_ekskul' => $data->nm_ekskul,
+            'is_dapodik' => 1,
+            'rombongan_belajar_id'	=> $data->rombongan_belajar_id,
+            'alamat_ekskul' => $data->rombongan_belajar->ruang?->nm_ruang ?? NULL,
+            'last_sync'	=> Carbon::now()->subDays(30),
+            'deleted_at' => NULL,
+        ]
+    );
 }
 function simpan_anggota_ekskul($data){
     $data = array_to_object($data);
@@ -1099,11 +1313,11 @@ function simpan_dudi($data){
 }
 function simpan_anggota_matpil($data){
     $data = array_to_object($data);
-    $pd = PesertaDidik::find($data->peserta_didik_id);
-    $rombel = RombonganBelajar::find($data->rombongan_belajar_id);
-    if($pd && $rombel){
-        simpan_anggota_rombel($data, NULL);
+    if(!PesertaDidik::find($data->peserta_didik_id)){
+        sinkron_lewati('Anggota matpel pilihan '.$data->anggota_rombel_id.': peserta didik belum disinkron');
+        return;
     }
+    simpan_anggota_rombel($data, NULL); // rombel belum ada → dicatat sebagai dilewati
 }
 function simpan_cek_sekolah($data){
     $data = array_to_object($data);

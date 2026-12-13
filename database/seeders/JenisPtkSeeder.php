@@ -2,12 +2,15 @@
 
 namespace Database\Seeders;
 
+use Database\Seeders\Concerns\KosongkanTabelAman;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use File;
 
 class JenisPtkSeeder extends Seeder
 {
+    use KosongkanTabelAman;
+
     /**
      * Run the database seeds.
      *
@@ -15,7 +18,7 @@ class JenisPtkSeeder extends Seeder
      */
     public function run()
     {
-      DB::table('ref.jenis_ptk')->truncate();
+      $this->kosongkanTabel('ref.jenis_ptk');
       $json = File::get('database/data/jenis_ptk.json');
       $data = json_decode($json);
       foreach($data as $obj){
