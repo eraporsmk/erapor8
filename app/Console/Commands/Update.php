@@ -99,7 +99,8 @@ class Update extends Command
             $role->permissions()->sync($permissions);
         }
         // --force: tanpa ini, APP_ENV=production bertanya "Are you sure?" (bawaan No) → Enter = migrasi terlewat diam-diam.
-        $this->call('migrate', ['--force' => true]);
+        //$this->call('migrate', ['--force' => true]);
+        $this->call('migrate');
         $this->call('cache:clear');
         $this->call('view:clear');
         $this->call('config:cache');
