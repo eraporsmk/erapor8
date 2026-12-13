@@ -15,7 +15,7 @@ class PekerjaanSeeder extends Seeder
      */
     public function run()
     {
-        DB::table('ref.pekerjaan')->truncate();
+        //DB::table('ref.pekerjaan')->truncate();
 		$json = File::get('database/data/pekerjaan.json');
 		$data = json_decode($json);
         foreach($data as $obj){
