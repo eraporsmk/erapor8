@@ -26,6 +26,7 @@ declare module 'vue-router/auto-routes' {
     'login': RouteRecordInfo<'login', '/login', Record<never, never>, Record<never, never>>,
     'lupa-password': RouteRecordInfo<'lupa-password', '/lupa-password', Record<never, never>, Record<never, never>>,
     'lupa-password-token': RouteRecordInfo<'lupa-password-token', '/lupa-password/:token', { token: ParamValue<true> }, { token: ParamValue<false> }>,
+    'monitoring-analisis-nilai': RouteRecordInfo<'monitoring-analisis-nilai', '/monitoring/analisis-nilai', Record<never, never>, Record<never, never>>,
     'monitoring-cetak-rapor': RouteRecordInfo<'monitoring-cetak-rapor', '/monitoring/cetak-rapor', Record<never, never>, Record<never, never>>,
     'monitoring-kesiapan-rapor': RouteRecordInfo<'monitoring-kesiapan-rapor', '/monitoring/kesiapan-rapor', Record<never, never>, Record<never, never>>,
     'monitoring-nilai-ekskul': RouteRecordInfo<'monitoring-nilai-ekskul', '/monitoring/nilai-ekskul', Record<never, never>, Record<never, never>>,

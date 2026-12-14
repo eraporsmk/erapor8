@@ -179,6 +179,24 @@ dipakai), dan kenaikan kelas (semester genap). Klik satu rombel untuk melihat ma
 Tombol **Unduh Excel** berisi sheet per rombel dan sheet daftar mapel yang belum lengkap, untuk mengingatkan guru.
 Hitungannya sama dengan halaman wali kelas. Mapel agama hanya menghitung siswa yang beragama sesuai mapel.
 
+## Analisis Nilai
+
+**Rapor → Analisis Nilai** (Admin) atau **Monitoring → Analisis Nilai** (Waka Kurikulum) menampilkan gambaran nilai akhir
+rapor semester ini. Halaman ini hanya membaca data.
+
+- **Ringkasan**: rata-rata sekolah, sebaran nilai, jumlah kelas-mapel yang perlu dicek, dan jumlah siswa yang punya nilai
+  di bawah batas tuntas. Batas tuntas bisa diubah di halaman (bawaan 75, tersimpan di browser). Bila KKM pembelajaran
+  diisi, KKM itu yang dipakai.
+- **Per Kelas & Mapel**: jumlah dinilai, rata-rata, rentang, dan jumlah di bawah batas. Klik baris untuk melihat sebaran
+  dan nama siswa di bawah batas. Isian yang perlu dicek diberi tanda: *semua nilai sama*, *hampir semua sama* (≥ 90%
+  siswa nilainya sama persis), *ada nilai 0*, dan *separuh lebih di bawah batas*. Nilai yang rapat (misalnya 82–86)
+  dianggap wajar dan tidak ditandai.
+- **Rekap Mapel**, **Rekap Kelas**, dan **Siswa Perlu Perhatian** (siswa dengan nilai di bawah batas, terbanyak lebih
+  dulu, sebagai bahan remedial).
+- **Unduh Excel** berisi keempat tabel itu.
+
+Pembelajaran yang dihitung sama dengan Kesiapan Rapor.
+
 ## Nilai Ekskul Semua Siswa
 
 **Nilai Akademik → Ekskul Semua Siswa** (pembina ekskul) menampilkan **semua anggota ekskul dalam satu tabel**, tanpa

@@ -7,6 +7,7 @@ use App\Http\Controllers\SettingController;
 use App\Http\Controllers\SistemController;
 use App\Http\Controllers\KesiapanRaporController;
 use App\Http\Controllers\NilaiEkskulController;
+use App\Http\Controllers\AnalisisNilaiController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\SinkronisasiController;
 use App\Http\Controllers\PtkController;
@@ -94,6 +95,8 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
     });
     Route::get('kesiapan-rapor', [KesiapanRaporController::class, 'index']);
     Route::get('kesiapan-rapor/unduh', [KesiapanRaporController::class, 'unduh']);
+    Route::get('analisis-nilai', [AnalisisNilaiController::class, 'index']);
+    Route::get('analisis-nilai/unduh', [AnalisisNilaiController::class, 'unduh']);
     Route::get('nilai-ekskul', [NilaiEkskulController::class, 'index']);
     Route::get('nilai-ekskul/siswa', [NilaiEkskulController::class, 'siswa']);
     Route::post('nilai-ekskul/simpan', [NilaiEkskulController::class, 'simpan']);

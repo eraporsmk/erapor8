@@ -4,9 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Exports\PenggunaExport;
 use App\Exports\PenggunaWorkbook;
-use App\Models\Pembelajaran;
 use App\Models\RombonganBelajar;
 use App\Models\Semester;
+use App\Services\PembelajaranRapor;
 use Illuminate\Support\Facades\DB;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -151,19 +151,7 @@ class KesiapanRaporController extends Controller
             group by ar.rombongan_belajar_id", $ikat))->keyBy('rombongan_belajar_id');
 
         // Pembelajaran rapor; induk yang punya sub-mapel diganti sub-mapelnya.
-        $pembelajaran = Pembelajaran::with([
-            'mata_pelajaran' => fn ($q) => $q->select('mata_pelajaran_id', 'nama'),
-            'guru' => fn ($q) => $q->select('guru_id', 'nama', 'gelar_depan', 'gelar_belakang'),
-            'pengajar' => fn ($q) => $q->select('guru_id', 'nama', 'gelar_depan', 'gelar_belakang'),
-        ])->where('sekolah_id', $sekolahId)->where('semester_id', $semesterId)
-            ->whereIn('rombongan_belajar_id', $rombel->pluck('rombongan_belajar_id'))->whereNull('deleted_at')
-            ->orderBy('no_urut')->orderBy('mata_pelajaran_id')
-            ->get(['pembelajaran_id', 'rombongan_belajar_id', 'guru_id', 'guru_pengajar_id', 'mata_pelajaran_id', 'nama_mata_pelajaran', 'kelompok_id', 'no_urut', 'induk_pembelajaran_id']);
-        $rapor = $pembelajaran->filter(fn ($p) => $p->kelompok_id !== null && $p->no_urut !== null);
-        $punyaAnak = $pembelajaran->whereNotNull('induk_pembelajaran_id')->pluck('induk_pembelajaran_id')->flip();
-        $dihitung = $rapor->reject(fn ($p) => isset($punyaAnak[$p->pembelajaran_id]))
-            ->concat($pembelajaran->filter(fn ($p) => $p->induk_pembelajaran_id && $rapor->contains('pembelajaran_id', $p->induk_pembelajaran_id)))
-            ->unique('pembelajaran_id');
+        $dihitung = PembelajaranRapor::daftar($sekolahId, $semesterId, $rombel->pluck('rombongan_belajar_id'));
 
         $dinilai = collect(DB::select("with ar as ($anggota)
             select na.pembelajaran_id, count(distinct na.anggota_rombel_id) as jumlah
@@ -187,7 +175,7 @@ class KesiapanRaporController extends Controller
 
                 return [
                     'nama' => $p->nama_mata_pelajaran,
-                    'guru' => ($p->pengajar ?? $p->guru)?->nama_lengkap ?? '(belum ada guru)',
+                    'guru' => PembelajaranRapor::guru($p),
                     'dinilai' => (int) ($dinilai[$p->pembelajaran_id] ?? 0),
                     // siswa yang wajib dinilai: semua, atau hanya yang beragama sesuai mapel agama
                     'target' => $agama ? ($agamaPerRombel[$id][$agama] ?? 0) : $siswa,

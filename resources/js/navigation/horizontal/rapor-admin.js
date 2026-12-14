@@ -9,6 +9,14 @@ export default [
     subject: 'Administrator',
   },
   {
+    // Admin & Waka: rata-rata, nilai di bawah batas tuntas, isian janggal (halaman sama dengan Monitoring → Analisis Nilai)
+    title: 'Analisis Nilai',
+    to: 'monitoring-analisis-nilai',
+    icon: { icon: 'tabler-chart-bar' },
+    action: 'read',
+    subject: 'Administrator',
+  },
+  {
     // Admin saja: Cetak Rapor kelas mana pun (isi sama dengan Wali Kelas → Cetak Rapor, termasuk ZIP)
     title: 'Cetak Rapor Kelas',
     to: 'cetak-rapor-kelas',
