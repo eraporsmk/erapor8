@@ -78,7 +78,7 @@ const headerKelasMapel = [
   { title: 'Dinilai', key: 'dinilai', align: 'center' },
   { title: 'Rata-rata', key: 'rata', align: 'center' },
   { title: 'Rentang', key: 'min', align: 'center' },
-  { title: 'Di Bawah Batas', key: 'bawah', align: 'center' },
+  { title: 'Di Bawah Batas Tuntas', key: 'bawah', align: 'center' },
   { title: 'Tanda', key: 'tanda', sortable: false, minWidth: 170 },
   { title: '', key: 'data-table-expand', sortable: false },
 ]
@@ -89,23 +89,57 @@ const headerMapel = [
   { title: 'Rata-rata', key: 'rata', align: 'center' },
   { title: 'Terendah', key: 'min', align: 'center' },
   { title: 'Tertinggi', key: 'max', align: 'center' },
-  { title: 'Di Bawah Batas', key: 'bawah', align: 'center' },
+  { title: 'Di Bawah Batas Tuntas', key: 'bawah', align: 'center' },
   { title: 'Sebaran', key: 'sebaran', sortable: false, width: 220 },
 ]
 const headerRombel = [
   { title: 'Rombel / Wali Kelas', key: 'rombel' },
   { title: 'Siswa', key: 'siswa', align: 'center' },
   { title: 'Rata-rata', key: 'rata', align: 'center' },
-  { title: 'Siswa Ada Nilai di Bawah Batas', key: 'siswa_bawah', align: 'center' },
+  { title: 'Siswa Ada Nilai di Bawah Batas Tuntas', key: 'siswa_bawah', align: 'center' },
   { title: 'Mapel Rata-rata Terendah', key: 'mapel_terendah', sortable: false },
 ]
 const headerSiswa = [
   { title: 'Nama', key: 'nama' },
   { title: 'Kelas', key: 'kelas' },
-  { title: 'Mapel di Bawah Batas', key: 'jumlah_bawah', align: 'center' },
+  { title: 'Mapel di Bawah Batas Tuntas', key: 'jumlah_bawah', align: 'center' },
   { title: 'Rata-rata', key: 'rata', align: 'center' },
   { title: 'Rincian', key: 'mapel_bawah', sortable: false },
 ]
+
+// ---------------------------------------------------------------- Dialog daftar siswa di bawah batas tuntas
+const dialog = ref({ tampil: false, judul: '', sub: '', kelas: false, siswa: [] })
+const urutNilai = (a, b) => a.nilai - b.nilai || a.nama.localeCompare(b.nama)
+const lihatKelasMapel = p => {
+  dialog.value = {
+    tampil: true,
+    judul: `${p.mapel} — ${p.rombel}`,
+    sub: `${p.guru} · batas tuntas ${p.batas} · ${p.bawah} dari ${p.dinilai} siswa`,
+    kelas: p.matpil, // rombel mapel pilihan berisi siswa dari beberapa kelas
+    siswa: [...p.siswa_bawah].sort(urutNilai),
+  }
+}
+const lihatMapel = m => {
+  const kunci = m.mapel.trim().toLowerCase()
+  const siswa = data.value.pembelajaran.filter(p => p.mapel.trim().toLowerCase() === kunci).flatMap(p => p.siswa_bawah)
+  dialog.value = {
+    tampil: true,
+    judul: m.mapel,
+    sub: `Semua kelas · batas tuntas ${data.value.batas} · ${m.bawah} dari ${m.dinilai} nilai`,
+    kelas: true,
+    siswa: siswa.sort(urutNilai),
+  }
+}
+const lihatRombel = r => {
+  dialog.value = {
+    tampil: true,
+    judul: `Kelas ${r.rombel}`,
+    sub: `${r.wali_kelas} · batas tuntas ${data.value.batas} · ${r.siswa_bawah} dari ${r.siswa} siswa`,
+    kelas: false,
+    siswa: data.value.siswa.filter(x => x.kelas === r.rombel)
+      .map(x => ({ nama: x.nama, nisn: x.nisn, kelas: x.kelas, mapel: x.mapel_bawah })),
+  }
+}
 
 const mengunduh = ref(false)
 const unduh = async () => {
@@ -176,12 +210,15 @@ const unduh = async () => {
               </div>
             </VCol>
             <VCol cols="6" md="3">
-              <div class="kotak pa-4 rounded">
-                <div class="text-body-2">Siswa perlu perhatian</div>
+              <div class="kotak kotak-klik pa-4 rounded" title="Lihat daftar siswa" @click="tab = 'siswa'">
+                <div class="d-flex align-center justify-space-between">
+                  <span class="text-body-2">Siswa perlu perhatian</span>
+                  <VIcon icon="tabler-eye" size="18" />
+                </div>
                 <div class="text-h4" :class="data.ringkasan.siswa_bawah ? 'text-error' : 'text-success'">
                   {{ data.ringkasan.siswa_bawah }}
                 </div>
-                <div class="text-caption">punya nilai di bawah batas</div>
+                <div class="text-caption">punya nilai di bawah batas tuntas</div>
               </div>
             </VCol>
             <VCol cols="6" md="3">
@@ -277,7 +314,10 @@ const unduh = async () => {
                 </span>
               </template>
               <template #item.bawah="{ item }">
-                <VChip v-if="item.bawah" size="small" color="error" variant="tonal">{{ item.bawah }} ({{ item.persen_bawah }}%)</VChip>
+                <VChip v-if="item.bawah" size="small" color="error" variant="tonal" append-icon="tabler-eye"
+                  title="Lihat siswanya" @click.stop="lihatKelasMapel(item)">
+                  {{ item.bawah }} ({{ item.persen_bawah }}%)
+                </VChip>
                 <span v-else class="text-success">0</span>
               </template>
               <template #item.tanda="{ item }">
@@ -304,7 +344,7 @@ const unduh = async () => {
                         </div>
                       </VCol>
                       <VCol cols="12" md="7">
-                        <div class="text-body-2 font-weight-medium mb-2">Siswa di bawah batas</div>
+                        <div class="text-body-2 font-weight-medium mb-2">Siswa di bawah batas tuntas</div>
                         <div v-if="!item.siswa_bawah.length" class="text-body-2 text-success">Semua siswa tuntas.</div>
                         <div v-else class="d-flex flex-wrap gap-2">
                           <VChip v-for="(s, i) in item.siswa_bawah" :key="i" size="small" color="error" variant="tonal">
@@ -329,7 +369,10 @@ const unduh = async () => {
               <template #item.min="{ item }">{{ angka(item.min) }}</template>
               <template #item.max="{ item }">{{ angka(item.max) }}</template>
               <template #item.bawah="{ item }">
-                <VChip v-if="item.bawah" size="small" color="error" variant="tonal">{{ item.bawah }} ({{ item.persen_bawah }}%)</VChip>
+                <VChip v-if="item.bawah" size="small" color="error" variant="tonal" append-icon="tabler-eye"
+                  title="Lihat siswanya" @click="lihatMapel(item)">
+                  {{ item.bawah }} ({{ item.persen_bawah }}%)
+                </VChip>
                 <span v-else class="text-success">0</span>
               </template>
               <template #item.sebaran="{ item }">
@@ -354,7 +397,10 @@ const unduh = async () => {
                 <span class="font-weight-medium" :class="`text-${warnaRata(item.rata)}`">{{ angka(item.rata) }}</span>
               </template>
               <template #item.siswa_bawah="{ item }">
-                <VChip v-if="item.siswa_bawah" size="small" color="error" variant="tonal">{{ item.siswa_bawah }}</VChip>
+                <VChip v-if="item.siswa_bawah" size="small" color="error" variant="tonal" append-icon="tabler-eye"
+                  title="Lihat siswanya" @click="lihatRombel(item)">
+                  {{ item.siswa_bawah }}
+                </VChip>
                 <span v-else class="text-success">0</span>
               </template>
               <template #item.mapel_terendah="{ item }">
@@ -367,7 +413,7 @@ const unduh = async () => {
           <!-- Siswa perlu perhatian -->
           <VWindowItem value="siswa">
             <VCardText v-if="!data.siswa.length" class="pt-0">
-              <VAlert type="success" variant="tonal">Tidak ada siswa dengan nilai di bawah batas {{ data.batas }}.</VAlert>
+              <VAlert type="success" variant="tonal">Tidak ada siswa dengan nilai di bawah batas tuntas {{ data.batas }}.</VAlert>
             </VCardText>
             <VDataTable v-else :headers="headerSiswa" :items="daftarSiswa" :items-per-page="25" density="comfortable"
               no-data-text="Tidak ada yang cocok">
@@ -393,6 +439,48 @@ const unduh = async () => {
         </VWindow>
       </template>
     </VCard>
+    <VDialog v-model="dialog.tampil" max-width="640" scrollable>
+      <VCard>
+        <VCardItem class="pb-2">
+          <VCardTitle class="text-wrap">Di bawah batas tuntas: {{ dialog.judul }}</VCardTitle>
+          <VCardSubtitle class="text-wrap">{{ dialog.sub }}</VCardSubtitle>
+          <template #append>
+            <IconBtn @click="dialog.tampil = false">
+              <VIcon icon="tabler-x" />
+            </IconBtn>
+          </template>
+        </VCardItem>
+        <VDivider />
+        <VCardText class="pa-0">
+          <VTable density="comfortable" fixed-header>
+            <thead>
+              <tr>
+                <th style="width: 48px">No</th>
+                <th>Nama</th>
+                <th v-if="dialog.kelas">Kelas</th>
+                <th class="text-center">{{ dialog.siswa[0]?.mapel ? 'Mapel di bawah batas tuntas' : 'Nilai' }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(x, i) in dialog.siswa" :key="i">
+                <td>{{ i + 1 }}</td>
+                <td>
+                  <div class="font-weight-medium">{{ x.nama }}</div>
+                  <div class="text-caption text-medium-emphasis">{{ x.nisn }}</div>
+                </td>
+                <td v-if="dialog.kelas">{{ x.kelas }}</td>
+                <td class="text-center">
+                  <div v-if="x.mapel" class="d-flex flex-wrap gap-1 py-2">
+                    <VChip v-for="(m, j) in x.mapel" :key="j" size="small" variant="outlined">{{ m.mapel }} · {{ angka(m.nilai) }}</VChip>
+                  </div>
+                  <span v-else class="text-error font-weight-medium">{{ angka(x.nilai) }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </VTable>
+        </VCardText>
+      </VCard>
+    </VDialog>
     <VSnackbar v-model="snackbar.tampil" :color="snackbar.warna" location="top end">{{ snackbar.teks }}</VSnackbar>
   </section>
 </template>
@@ -401,6 +489,14 @@ const unduh = async () => {
 .kotak {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   block-size: 100%;
+}
+
+.kotak-klik {
+  cursor: pointer;
+}
+
+.kotak-klik:hover {
+  border-color: rgb(var(--v-theme-primary));
 }
 
 .sebaran {

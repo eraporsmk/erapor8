@@ -15,7 +15,7 @@ use Maatwebsite\Excel\Facades\Excel;
  * - Per kelas & mapel: jumlah dinilai, rata-rata, terendah, tertinggi, simpangan, di bawah batas tuntas, sebaran nilai,
  *   dan tanda isian janggal (semua nilai sama, ≥ 90% siswa nilainya sama persis, ada nilai 0, separuh lebih di bawah
  *   batas). Nilai rapor yang rapat (mis. 82–86) itu wajar, jadi yang ditandai hanya nilai yang sama persis.
- * - Rekap per mapel, rekap per kelas, dan siswa yang banyak nilainya di bawah batas (bahan remedial).
+ * - Rekap per mapel, rekap per kelas, dan siswa yang banyak nilainya di bawah batas tuntas (bahan remedial).
  * Pembelajaran yang dihitung sama dengan Kesiapan Rapor (PembelajaranRapor). Nilai yang dipakai: nilai akhir
  * Kurikulum Merdeka (kompetensi 4); bila tidak ada, nilai pengetahuan (1) / nilai induk (99).
  * Batas tuntas: KKM pembelajaran bila diisi (> 0), selain itu "batas" dari halaman (bawaan 75).
@@ -28,7 +28,7 @@ class AnalisisNilaiController extends Controller
         'seragam' => 'Semua nilai sama',
         'hampir_seragam' => 'Hampir semua sama (≥ 90%)',
         'nol' => 'Ada nilai 0',
-        'banyak_bawah' => 'Separuh lebih di bawah batas',
+        'banyak_bawah' => 'Separuh lebih di bawah batas tuntas',
     ];
 
     /** GET api/analisis-nilai?semester_id=&batas= */
@@ -55,26 +55,26 @@ class AnalisisNilaiController extends Controller
         $lembar = [
             new PenggunaExport($judul, $d['sekolah'],
                 [$k('Rombel', 22), $k('Mata Pelajaran', 36), $k('Guru', 30), $k('Dinilai', 9), $k('Rata-rata', 10),
-                    $k('Terendah', 10), $k('Tertinggi', 10), $k('Batas', 8), $k('Di Bawah Batas', 14), $k('Tanda', 40)],
+                    $k('Terendah', 10), $k('Tertinggi', 10), $k('Batas', 8), $k('Di Bawah Batas Tuntas', 14), $k('Tanda', 40)],
                 array_map(fn ($p) => [$p['rombel'], $p['mapel'], $p['guru'], $p['dinilai'], $p['rata'], $p['min'], $p['max'],
                     $p['batas'], $p['bawah'].' ('.$p['persen_bawah'].'%)', implode(', ', array_map(fn ($t) => self::TANDA[$t], $p['tanda']))],
                     $d['pembelajaran']),
                 $catatan, null, count($d['pembelajaran']).' kelas-mapel, '.$d['ringkasan']['perlu_perhatian'].' perlu perhatian', 'Per Kelas & Mapel'),
             new PenggunaExport($judul.' — Rekap Mapel', $d['sekolah'],
                 [$k('Mata Pelajaran', 36), $k('Kelas', 8), $k('Dinilai', 9), $k('Rata-rata', 10), $k('Terendah', 10),
-                    $k('Tertinggi', 10), $k('Di Bawah Batas', 14)],
+                    $k('Tertinggi', 10), $k('Di Bawah Batas Tuntas', 14)],
                 array_map(fn ($m) => [$m['mapel'], $m['kelas'], $m['dinilai'], $m['rata'], $m['min'], $m['max'],
                     $m['bawah'].' ('.$m['persen_bawah'].'%)'], $d['mapel']),
                 $catatan, null, count($d['mapel']).' mapel', 'Rekap Mapel'),
             new PenggunaExport($judul.' — Rekap Kelas', $d['sekolah'],
-                [$k('Rombel', 22), $k('Wali Kelas', 30), $k('Siswa', 8), $k('Rata-rata', 10), $k('Siswa Ada Nilai di Bawah Batas', 16),
+                [$k('Rombel', 22), $k('Wali Kelas', 30), $k('Siswa', 8), $k('Rata-rata', 10), $k('Siswa Ada Nilai di Bawah Batas Tuntas', 16),
                     $k('Mapel Rata-rata Terendah', 40)],
                 array_map(fn ($r) => [$r['rombel'], $r['wali_kelas'], $r['siswa'], $r['rata'], $r['siswa_bawah'],
                     $r['mapel_terendah'] ? $r['mapel_terendah']['mapel'].' ('.$r['mapel_terendah']['rata'].')' : '-'], $d['rombel']),
                 $catatan, null, count($d['rombel']).' rombel', 'Rekap Kelas'),
             new PenggunaExport($judul.' — Siswa Perlu Perhatian', $d['sekolah'],
-                [$k('Nama', 32), $k('NISN', 14), $k('Kelas', 18), $k('Jumlah Mapel di Bawah Batas', 14), $k('Rata-rata', 10),
-                    $k('Mapel di Bawah Batas', 70)],
+                [$k('Nama', 32), $k('NISN', 14), $k('Kelas', 18), $k('Jumlah Mapel di Bawah Batas Tuntas', 14), $k('Rata-rata', 10),
+                    $k('Mapel di Bawah Batas Tuntas', 70)],
                 array_map(fn ($s) => [$s['nama'], $s['nisn'], $s['kelas'], $s['jumlah_bawah'], $s['rata'],
                     implode('; ', array_map(fn ($m) => $m['mapel'].' '.$m['nilai'], $s['mapel_bawah']))], $d['siswa']),
                 'Bahan remedial / bimbingan. '.$catatan, null, count($d['siswa']).' siswa', 'Siswa Perlu Perhatian'),
@@ -146,7 +146,8 @@ class AnalisisNilaiController extends Controller
             foreach ($baris as $n) {
                 if ($n->nilai < $batasP) {
                     $s = $siswa[$n->peserta_didik_id] ?? null;
-                    $bawah[] = ['nama' => $s->nama ?? '-', 'nilai' => $this->angka($n->nilai)];
+                    $bawah[] = ['nama' => $s->nama ?? '-', 'nisn' => $s->nisn ?? '-', 'kelas' => $s->kelas ?? '-',
+                        'nilai' => $this->angka($n->nilai)];
                     $perSiswa[$n->peserta_didik_id]['bawah'][] = ['mapel' => $p->nama_mata_pelajaran, 'nilai' => $this->angka($n->nilai)];
                 }
                 $perSiswa[$n->peserta_didik_id]['nilai'][] = $n->nilai;
@@ -220,7 +221,7 @@ class AnalisisNilaiController extends Controller
             ];
         }
 
-        // Siswa dengan nilai di bawah batas, terbanyak lebih dulu.
+        // Siswa dengan nilai di bawah batas tuntas, terbanyak lebih dulu.
         $siswaBawah = [];
         foreach ($perSiswa as $sid => $x) {
             if (empty($x['bawah'])) {

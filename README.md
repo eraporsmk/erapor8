@@ -187,11 +187,11 @@ rapor semester ini. Halaman ini hanya membaca data.
 - **Ringkasan**: rata-rata sekolah, sebaran nilai, jumlah kelas-mapel yang perlu dicek, dan jumlah siswa yang punya nilai
   di bawah batas tuntas. Batas tuntas bisa diubah di halaman (bawaan 75, tersimpan di browser). Bila KKM pembelajaran
   diisi, KKM itu yang dipakai.
-- **Per Kelas & Mapel**: jumlah dinilai, rata-rata, rentang, dan jumlah di bawah batas. Klik baris untuk melihat sebaran
-  dan nama siswa di bawah batas. Isian yang perlu dicek diberi tanda: *semua nilai sama*, *hampir semua sama* (≥ 90%
-  siswa nilainya sama persis), *ada nilai 0*, dan *separuh lebih di bawah batas*. Nilai yang rapat (misalnya 82–86)
+- **Per Kelas & Mapel**: jumlah dinilai, rata-rata, rentang, dan jumlah di bawah batas tuntas. Klik baris untuk melihat sebaran,
+  atau klik angka merah untuk melihat nama siswa di bawah batas tuntas (juga di Rekap Mapel dan Rekap Kelas). Isian yang perlu dicek diberi tanda: *semua nilai sama*, *hampir semua sama* (≥ 90%
+  siswa nilainya sama persis), *ada nilai 0*, dan *separuh lebih di bawah batas tuntas*. Nilai yang rapat (misalnya 82–86)
   dianggap wajar dan tidak ditandai.
-- **Rekap Mapel**, **Rekap Kelas**, dan **Siswa Perlu Perhatian** (siswa dengan nilai di bawah batas, terbanyak lebih
+- **Rekap Mapel**, **Rekap Kelas**, dan **Siswa Perlu Perhatian** (siswa dengan nilai di bawah batas tuntas, terbanyak lebih
   dulu, sebagai bahan remedial).
 - **Unduh Excel** berisi keempat tabel itu.
 
