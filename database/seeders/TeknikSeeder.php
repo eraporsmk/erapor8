@@ -2,12 +2,15 @@
 
 namespace Database\Seeders;
 
+use Database\Seeders\Concerns\KosongkanTabelAman;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use App\Models\TeknikPenilaian;
 
 class TeknikSeeder extends Seeder
 {
+    use KosongkanTabelAman;
+
     /**
      * Run the database seeds.
      *
@@ -15,7 +18,7 @@ class TeknikSeeder extends Seeder
      */
     public function run()
     {
-		DB::table('teknik_penilaian')->truncate();
+		$this->kosongkanTabel('teknik_penilaian');
         $insert_teknik = array(
 				array(
 					'kompetensi_id'	=> 1,

@@ -2,12 +2,15 @@
 
 namespace Database\Seeders;
 
+use Database\Seeders\Concerns\KosongkanTabelAman;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use File;
 
 class Mata_pelajaran_kurikulumSeeder extends Seeder
 {
+    use KosongkanTabelAman;
+
     /**
      * Run the database seeds.
      *
@@ -15,7 +18,7 @@ class Mata_pelajaran_kurikulumSeeder extends Seeder
      */
     public function run()
     {
-        DB::table('ref.mata_pelajaran_kurikulum')->truncate();
+        $this->kosongkanTabel('ref.mata_pelajaran_kurikulum');
 		for($i=1;$i<=170;$i++){
 			//$this->command->info($i);
 			$json = File::get('database/data/mata_pelajaran_kurikulum-'.$i.'.json');

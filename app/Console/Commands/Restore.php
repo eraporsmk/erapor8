@@ -3,42 +3,30 @@
 namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
+use App\Services\BackupDatabase;
 
+/**
+ * Restore dari backup TERAKHIR (menurut waktu berkas). Dulu memakai `backup:restore --backup=latest`, yang memilih
+ * berkas terakhir menurut URUTAN ABJAD: berkas unggahan bernama acak selalu "terakhir", sehingga backup yang lebih baru
+ * tidak pernah dipakai — dan restore-nya tanpa rollback. Kini diteruskan ke app:restore-backup (periksa berkas, backup
+ * dulu, satu transaksi).
+ */
 class Restore extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
     protected $signature = 'app:restore';
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Command description';
+    protected $description = 'PERHATIAN: ganti SELURUH database dengan isi backup TERAKHIR (menurut waktu), lewat app:restore-backup (backup dulu, gagal = dibatalkan)';
 
-    /**
-     * Execute the console command.
-     */
-    public function handle()
+    public function handle(BackupDatabase $backup)
     {
-        //DB::select("DROP SCHEMA IF EXISTS ref CASCADE");
-        //DB::select("DROP SCHEMA IF EXISTS dapodik CASCADE");
-        //DB::select("DROP SCHEMA IF EXISTS public CASCADE");
-        //DB::select("CREATE SCHEMA public");
-        //$this->call('migrate:refresh');
-        //$this->call('migrate:reset');
-        //$this->call('backup:restore');
-        $options = [
-            '--backup' => 'latest',
-            '--no-interaction' => TRUE,
-            '--reset' => TRUE
-        ];
-        $this->call('backup:restore', $options);
-        $this->call('app:update');
+        $terakhir = $backup->daftar()[0] ?? null;
+        if (!$terakhir) {
+            $this->error('Tidak ada berkas backup di '.$backup->folder());
+            return self::FAILURE;
+        }
+        $this->warn('Backup terakhir: '.$terakhir['nama'].' ('.date('d-m-Y H:i', $terakhir['waktu']).', '.$terakhir['asal'].')');
+        $this->line('Untuk memilih berkas lain: php artisan app:restore-backup');
+
+        return $this->call('app:restore-backup', ['berkas' => $terakhir['nama']]);
     }
 }

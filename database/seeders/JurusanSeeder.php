@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use Database\Seeders\Concerns\KosongkanTabelAman;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Eloquent;
@@ -9,6 +10,8 @@ use File;
 
 class JurusanSeeder extends Seeder
 {
+    use KosongkanTabelAman;
+
     /**
      * Run the database seeds.
      *
@@ -16,7 +19,7 @@ class JurusanSeeder extends Seeder
      */
     public function run()
     {
-        DB::table('ref.jurusan')->truncate();
+        $this->kosongkanTabel('ref.jurusan');
 		$json = File::get('database/data/jurusan.json');
 		$data = json_decode($json);
 		//Eloquent::unguard();

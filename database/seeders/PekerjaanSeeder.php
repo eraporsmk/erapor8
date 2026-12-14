@@ -15,6 +15,8 @@ class PekerjaanSeeder extends Seeder
      */
     public function run()
     {
+        // TANPA truncate: di PostgreSQL truncate = CASCADE → ikut mengosongkan peserta_didik, users & nilai
+        // (kasus v8.0.5 resmi). updateOrInsert aman dijalankan berulang, termasuk saat update aplikasi.
         //DB::table('ref.pekerjaan')->truncate();
 		$json = File::get('database/data/pekerjaan.json');
 		$data = json_decode($json);

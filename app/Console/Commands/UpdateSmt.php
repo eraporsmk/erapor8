@@ -6,6 +6,16 @@ use Illuminate\Console\Command;
 use App\Models\TahunAjaran;
 use App\Models\Semester;
 
+/**
+ * Menyiapkan tahun ajaran & semester lalu menetapkan semester aktif menurut tanggal hari ini.
+ *
+ * Tahun ajaran berjalan Juli s.d. Juni: Ganjil = Juli–Desember, Genap = Januari–Juni tahun berikutnya.
+ * Tahun ajaran yang bisa dipilih di login & Pengaturan Umum (periode_aktif = 1) = tahun ajaran berjalan + 3 tahun
+ * sebelumnya, supaya data tahun-tahun lalu tetap bisa dibuka.
+ *
+ * Dulu: hanya membuat tahun ajaran tahun kalender berjalan dengan Ganjil mulai 1 April, sehingga Januari–Maret tidak
+ * ada semester aktif sama sekali dan April–Juni yang aktif malah Ganjil tahun ajaran berikutnya.
+ */
 class UpdateSmt extends Command
 {
     /**
@@ -20,104 +30,66 @@ class UpdateSmt extends Command
      *
      * @var string
      */
-    protected $description = 'Command description';
+    protected $description = 'Menyiapkan tahun ajaran & semester, lalu menetapkan semester aktif sesuai tanggal';
+
+    /** Jumlah tahun ajaran sebelum tahun berjalan yang tetap bisa dipilih. */
+    private const TAHUN_SEBELUMNYA = 3;
 
     /**
      * Execute the console command.
      */
     public function handle()
     {
-        $year = now()->year;
-        $ajaran = $this->generateTahunAjaran($year,$year);
-        foreach($ajaran as $a){
-            TahunAjaran::updateOrCreate(
+        $hariIni = now();
+        $tahunBerjalan = $hariIni->month >= 7 ? $hariIni->year : $hariIni->year - 1;
+        $semesterAktif = $tahunBerjalan . ($hariIni->month >= 7 ? '1' : '2');
+
+        // Tahun ajaran lalu ikut dibuat bila belum ada (mis. instalasi baru di semester Genap).
+        foreach ([$tahunBerjalan - 1, $tahunBerjalan] as $tahun) {
+            $this->simpanTahunAjaran($tahun);
+        }
+
+        Semester::where('semester_id', '<>', $semesterAktif)->where('periode_aktif', '<>', 0)->update(['periode_aktif' => 0]);
+        Semester::where('semester_id', $semesterAktif)->update(['periode_aktif' => 1]);
+
+        $bisaDipilih = [$tahunBerjalan - self::TAHUN_SEBELUMNYA, $tahunBerjalan];
+        TahunAjaran::whereBetween('tahun_ajaran_id', $bisaDipilih)->update(['periode_aktif' => 1]);
+        TahunAjaran::whereNotBetween('tahun_ajaran_id', $bisaDipilih)->update(['periode_aktif' => 0]);
+
+        $this->info('Semester aktif: ' . Semester::find($semesterAktif)?->nama);
+        return self::SUCCESS;
+    }
+
+    private function simpanTahunAjaran(int $tahun): void
+    {
+        $berikutnya = $tahun + 1;
+        TahunAjaran::updateOrCreate(
+            ['tahun_ajaran_id' => $tahun],
+            [
+                'nama' => "{$tahun}/{$berikutnya}",
+                'tanggal_mulai' => "{$tahun}-07-01",
+                'tanggal_selesai' => "{$berikutnya}-06-30",
+                'periode_aktif' => 0, // nilai akhir ditetapkan di handle()
+                'last_sync' => now(),
+            ]
+        );
+        $semester = [
+            ['semester' => 1, 'nama' => 'Ganjil', 'mulai' => "{$tahun}-07-01", 'selesai' => "{$tahun}-12-31"],
+            ['semester' => 2, 'nama' => 'Genap', 'mulai' => "{$berikutnya}-01-01", 'selesai' => "{$berikutnya}-06-30"],
+        ];
+        foreach ($semester as $s) {
+            Semester::updateOrCreate(
+                ['semester_id' => $tahun . $s['semester']],
                 [
-                    'tahun_ajaran_id' => $a['tahun_ajaran_id'],
-                ],
-                [
-                    'nama' => $a['nama'],
-                    'periode_aktif' => $a['periode_aktif'],
-                    'tanggal_mulai' => $a['tanggal_mulai'],
-                    'tanggal_selesai' => $a['tanggal_selesai'],
+                    'tahun_ajaran_id' => $tahun,
+                    'nama' => "{$tahun}/{$berikutnya} {$s['nama']}",
+                    'semester' => $s['semester'],
+                    'tanggal_mulai' => $s['mulai'],
+                    'tanggal_selesai' => $s['selesai'],
+                    'periode_aktif' => 0, // nilai akhir ditetapkan di handle()
                     'last_sync' => now(),
                 ]
             );
-            foreach($a['semester'] as $semester){
-                Semester::updateOrCreate(
-                    [
-                        'semester_id' => $semester['semester_id'],
-                    ],
-                    [
-                        'tahun_ajaran_id' => $a['tahun_ajaran_id'],
-                        'nama' => $semester['nama'],
-                        'semester' => $semester['semester'],
-                        'periode_aktif' => $semester['periode_aktif'],
-                        'tanggal_mulai' => $semester['tanggal_mulai'],
-                        'tanggal_selesai' => $semester['tanggal_selesai'],
-                        'last_sync' => now(),
-                    ]
-                );
-            }
         }
-        Semester::where('tahun_ajaran_id', '<>', $year)->update(['periode_aktif' => 0]);
-        TahunAjaran::where('tahun_ajaran_id', $year - 3)->update(['periode_aktif' => 0]);
-    }
-    private function generateTahunAjaran(int $startYear = 2020, ?int $endYear = null): array
-    {
-        // Jika tahun akhir tidak diisi, otomatis buat sampai 1 tahun ke depan dari tahun berjalan
-        $endYear = $endYear ?? ((int) date('Y') + 1);
-        
-        $today = date('Y-m-d');
-        $ajaran = [];
-
-        for ($year = $startYear; $year <= $endYear; $year++) {
-            $nextYear = $year + 1;
-            $namaTahun = "{$year}/{$nextYear}";
-
-            // Batas Tanggal Ganjil
-            $tglMulaiGanjil   = "{$year}-04-01";
-            $tglSelesaiGanjil = "{$year}-12-31";
-
-            // Batas Tanggal Genap
-            $tglMulaiGenap   = "{$nextYear}-01-01";
-            $tglSelesaiGenap = "{$nextYear}-06-30";
-
-            // Status Aktif Semester
-            $isGanjilAktif = ($today >= $tglMulaiGanjil && $today <= $tglSelesaiGanjil) ? 1 : 0;
-            $isGenapAktif  = ($today >= $tglMulaiGenap && $today <= $tglSelesaiGenap) ? 1 : 0;
-
-            $semesters = [
-                [
-                    'semester_id'     => (int) "{$year}1",
-                    'nama'            => "{$namaTahun} Ganjil",
-                    'semester'        => 1,
-                    'tanggal_mulai'   => $tglMulaiGanjil,
-                    'tanggal_selesai' => $tglSelesaiGanjil,
-                    'periode_aktif'   => $isGanjilAktif,
-                ],
-                [
-                    'semester_id'     => (int) "{$year}2",
-                    'nama'            => "{$namaTahun} Genap",
-                    'semester'        => 2,
-                    'tanggal_mulai'   => $tglMulaiGenap,
-                    'tanggal_selesai' => $tglSelesaiGenap,
-                    'periode_aktif'   => $isGenapAktif,
-                ],
-            ];
-
-            // Tahun ajaran aktif jika salah satu semesternya aktif
-            $tahunAktif = ($isGanjilAktif || $isGenapAktif) ? 1 : 0;
-
-            $ajaran[] = [
-                'tahun_ajaran_id' => $year,
-                'nama'            => $namaTahun,
-                'periode_aktif'   => $tahunAktif,
-                'tanggal_mulai'   => $tglMulaiGanjil,  // 01 April (Tahun Ganjil)
-                'tanggal_selesai' => $tglSelesaiGenap,  // 30 Juni (Tahun Genap)
-                'semester'        => $semesters,
-            ];
-        }
-
-        return $ajaran;
     }
 }

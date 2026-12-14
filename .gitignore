@@ -64,3 +64,6 @@ public/mockServiceWorker.js
 # Env files
 .env*
 !.env.example
+
+# Aplikasi sinkron: config.json berisi sekolah_id (kunci API) & pengaturan lokal, jangan di-push
+/sinkron/config.json

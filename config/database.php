@@ -95,13 +95,33 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => 'prefer',
-            'dump' => (Str::contains(php_uname('s'), 'Windows')) ? 
-                [  // Added
-                    'dump_binary_path' => "C:\\eRaporSMK\\pgsql\\bin", 
-                    'use_single_transaction',
-                    'timeout' => 60 * 15, // 15 minute timeout
-                ]
-            : [],
+            // Backup (spatie/laravel-backup → pg_dump). Folder pg_dump dicari otomatis, Windows maupun Linux:
+            // DB_DUMP_PATH di .env (bila diisi) → lokasi umum di bawah → kosong = cari pg_dump di PATH sistem.
+            // Bila pg_dump tetap gagal (tidak ada / beda versi / proc_open dimatikan), App\Services\BackupDatabase
+            // otomatis beralih ke backup murni PHP.
+            'dump' => [
+                'dump_binary_path' => env('DB_DUMP_PATH') ?: (function () {
+                    $windows = PHP_OS_FAMILY === 'Windows';
+                    if ($windows) {
+                        // installer e-Rapor dulu, lalu PostgreSQL di Program Files dari versi terbaru
+                        // (pg_dump versi baru bisa membackup server versi lama, tidak sebaliknya)
+                        $lain = glob('C:\Program Files\PostgreSQL\*\bin') ?: [];
+                        usort($lain, fn ($a, $b) => version_compare(basename(dirname($b)), basename(dirname($a))));
+                        $kandidat = array_merge(['C:\eRaporSMK\pgsql\bin'], $lain);
+                    } else {
+                        // aaPanel, kompilasi manual; selain itu pg_dump dari PATH (/usr/bin)
+                        $kandidat = ['/www/server/pgsql/bin', '/usr/local/pgsql/bin'];
+                    }
+                    foreach ($kandidat as $folder) {
+                        if (is_file($folder.DIRECTORY_SEPARATOR.($windows ? 'pg_dump.exe' : 'pg_dump'))) {
+                            return $folder;
+                        }
+                    }
+                    return '';
+                })(),
+                'use_single_transaction',
+                'timeout' => 60 * 15, // 15 menit
+            ],
         ],
 
         'sqlsrv' => [

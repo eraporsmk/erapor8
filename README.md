@@ -62,25 +62,17 @@ DB_PASSWORD=db_pass
 composer install
 ```
 
-## Generate App Key
+## Pasang aplikasi (satu perintah)
 
 ```bash
-php artisan key:generate
+php artisan app:install
 ```
 
-## Migration
+Membuat APP_KEY, database (bila belum ada), tabel, dan data awal, lalu mengatur semester aktif sesuai tanggal.
+Aman diulang bila terputus, dan **menolak berjalan** bila database sudah berisi data sekolah.
 
-- Membuat struktur table
-
-```bash
-php artisan migrate
-```
-
-- Jalankan seeder
-
-```bash
-php artisan db:seed
-```
+Setelah itu daftarkan sekolah lewat aplikasi sinkron Dapodik (**Registrasi ke e-Rapor**) atau
+`php artisan app:register`, lalu login memakai email & password admin Dapodik.
 
 ## Panduan Aplikasi
 
@@ -135,6 +127,30 @@ composer install
 ```bash
 php artisan app:update
 ```
+
+Database **dibackup otomatis** lebih dulu, lalu update berjalan dalam satu transaksi: bila ada error atau ada data
+yang berkurang, semua dibatalkan. Pilihan lain:
+
+```bash
+php artisan app:update --uji       # coba tanpa menyimpan apa pun
+php artisan app:update --db-lewat  # tanpa backup (tidak disarankan)
+php artisan app:update --help      # penjelasan lengkap
+```
+
+## Restore Database
+
+Dari **Pengaturan → Backup/Restore Database**: pilih berkas dari daftar atau unggah `.zip`, klik **Restore**, ketik
+`RESTORE`. Atau lewat terminal:
+
+```bash
+php artisan app:restore-backup     # pilih berkas dari daftar
+php artisan app:restore-backup --uji   # uji saja: dijalankan penuh lalu dibatalkan
+```
+
+Berkas diperiksa dulu, database sekarang dibackup dulu, dan penggantian isi berjalan dalam satu transaksi: gagal di
+tengah jalan (termasuk server mati) = dibatalkan, database tetap seperti semula. Unggah maks. 500 MB (per potongan);
+tombol **Uji Restore** di halaman memastikan berkas bisa dipakai tanpa mengubah database. Langkah lengkap ada di
+`PANDUAN-UPDATE-WINDOWS.md`.
 
 ## Edit file .env untuk menampilkan foto profile
 

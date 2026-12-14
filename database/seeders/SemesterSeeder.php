@@ -2,12 +2,15 @@
 
 namespace Database\Seeders;
 
+use Database\Seeders\Concerns\KosongkanTabelAman;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use File;
 
 class SemesterSeeder extends Seeder
 {
+    use KosongkanTabelAman;
+
     /**
      * Run the database seeds.
      *
@@ -15,8 +18,8 @@ class SemesterSeeder extends Seeder
      */
     public function run()
     {
-		DB::table('ref.semester')->truncate();
-		DB::table('ref.tahun_ajaran')->truncate();
+		$this->kosongkanTabel('ref.semester');
+		$this->kosongkanTabel('ref.tahun_ajaran');
 		$json = File::get('database/data/tahun_ajaran.json');
 		$data = json_decode($json);
         foreach($data as $obj){
