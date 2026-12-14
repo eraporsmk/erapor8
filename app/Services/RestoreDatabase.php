@@ -848,10 +848,27 @@ class RestoreDatabase
         return $h;
     }
 
+    /**
+     * Penanda "mode pemeliharaan ini dipasang oleh restore". Bila proses restore mati di tengah jalan (mis. PHP-FPM
+     * request_terminate_timeout), `up` di blok finally tidak pernah jalan; halaman status lalu membuka kembali aplikasi
+     * hanya bila penanda ini ada (bukan pemeliharaan yang dipasang app:update atau admin).
+     */
+    public static function penandaTurun(): string
+    {
+        return storage_path('app/restore-down');
+    }
+
     private function aplikasi(string $mode): bool
     {
         try {
-            return Artisan::call($mode, $mode === 'down' ? ['--retry' => 60] : []) === 0;
+            $ok = Artisan::call($mode, $mode === 'down' ? ['--retry' => 60] : []) === 0;
+            if ($mode === 'down' && $ok) {
+                @file_put_contents(self::penandaTurun(), (string) time());
+            } elseif ($mode === 'up') {
+                @unlink(self::penandaTurun());
+            }
+
+            return $ok;
         } catch (Throwable $e) {
             Log::warning("restore: `{$mode}` gagal", ['error' => $e->getMessage()]);
 

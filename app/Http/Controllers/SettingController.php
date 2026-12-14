@@ -1285,18 +1285,35 @@ class SettingController extends Controller
             fclose($h);
         }
         if(($status['status'] ?? '') === 'berjalan' && ($kunciBebas || time() - ($status['diperbarui'] ?? 0) > 1800)){
+            $status['pesan_terakhir'] = ($status['persen'] ?? 0).'% — '.($status['pesan'] ?? '');
+            // Buka kembali aplikasi yang ditinggal dalam mode pemeliharaan oleh restore yang mati (bukan oleh app:update).
+            $dibuka = false;
+            if($kunciBebas && is_file(RestoreDatabase::penandaTurun())){
+                try {
+                    $dibuka = Artisan::call('up') === 0;
+                } catch (\Throwable) {
+                    // tetap tampilkan saran manual
+                }
+                @unlink(RestoreDatabase::penandaTurun());
+            }
+            $berubah = ($status['tahap'] ?? '') === 'update';
             $status['status'] = 'terhenti';
             $status['pesan'] = 'Proses restore terhenti di tengah jalan';
             $status['galat'] = [
                 'judul' => 'Proses restore terhenti di tengah jalan',
-                'penjelasan' => 'Proses di server berhenti sebelum selesai (server dimatikan, listrik padam, atau proses dihentikan). '
-                    .'Bila terhenti saat mengganti isi database, PostgreSQL membatalkannya otomatis sehingga database tidak berubah.',
-                'saran' => [
-                    'Bila e-Rapor masih menampilkan "sedang pemeliharaan", jalankan di server: php artisan up',
-                    'Ulangi restore. Bila terhenti lagi, pakai CMD: php artisan app:restore-backup',
-                ],
-                'teknis' => '',
-                'berubah' => false,
+                'penjelasan' => 'Proses di server berhenti sebelum selesai (batas waktu PHP-FPM, server dimatikan, atau proses dihentikan). '
+                    .($berubah
+                        ? 'Isi database SUDAH diganti; yang terhenti adalah penyesuaian versi (app:update) sesudahnya.'
+                        : 'PostgreSQL membatalkan penggantian isi yang belum selesai, sehingga database tidak berubah.')
+                    .($dibuka ? ' e-Rapor sudah dibuka kembali otomatis.' : ''),
+                'saran' => array_values(array_filter([
+                    $berubah ? 'Jalankan di server: php artisan app:update --db-lewat' : null,
+                    $dibuka ? null : 'Bila e-Rapor masih menampilkan "sedang pemeliharaan", jalankan di server: php artisan up',
+                    $berubah ? null : 'Ulangi lewat CMD (tanpa batas waktu): php artisan app:restore-backup',
+                    'Bila sering terhenti lewat halaman, naikkan request_terminate_timeout PHP-FPM (mis. 600), atau selalu restore lewat CMD.',
+                ])),
+                'teknis' => 'Terakhir: '.($status['pesan_terakhir'] ?? ''),
+                'berubah' => $berubah,
             ];
         }
         return response()->json($status);
