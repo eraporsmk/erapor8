@@ -175,7 +175,7 @@ tombol **Uji Restore** di halaman memastikan berkas bisa dipakai tanpa mengubah 
 
 **Rapor → Kesiapan Rapor** (Admin) atau **Monitoring → Kesiapan Rapor** (Waka Kurikulum) menampilkan kelengkapan rapor
 **semua rombel dalam satu tabel**: nilai mapel, catatan wali kelas, ketidakhadiran, ekskul, dan kenaikan kelas (semester
-genap). Kokurikuler hanya ditampilkan sebagai **info** dan tidak menentukan status lengkap/belum. Klik satu rombel untuk
+genap). Kokurikuler selalu ditampilkan sebagai **info** (walau masih 0) dan tidak menentukan status. Klik satu rombel untuk
 melihat mapel dan guru yang belum mengisi. Tombol **Unduh Excel** berisi sheet per rombel dan sheet daftar mapel yang
 belum lengkap, untuk mengingatkan guru. Mapel agama hanya menghitung siswa yang beragama sesuai mapel.
 

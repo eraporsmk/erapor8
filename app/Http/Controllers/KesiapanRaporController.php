@@ -185,7 +185,8 @@ class KesiapanRaporController extends Controller
             where na.deleted_at is null and p.sekolah_id = :sekolah and p.semester_id = :semester
             group by na.pembelajaran_id", $ikat))->pluck('jumlah', 'pembelajaran_id');
 
-        $pakaiKokurikuler = $perRombel->sum('kokurikuler') > 0;
+        // Kokurikuler selalu ditampilkan sebagai info (tidak menentukan status), walau belum ada yang mengisi.
+        $pakaiKokurikuler = true;
         $mapelPerRombel = $dihitung->groupBy('rombongan_belajar_id');
 
         $hasil = [];
