@@ -5,6 +5,8 @@ set_time_limit(0);
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Http\Request;
 use App\Models\Semester;
 use App\Models\Sekolah;
@@ -752,156 +754,232 @@ class SinkronisasiController extends Controller
         }
         return response()->json($data);
     }
+    /** Jumlah data per commit: cepat (sedikit commit) dan progres tetap tersimpan bila koneksi putus di tengah. */
+    private const SINKRON_PER_COMMIT = 200;
+
+    /**
+     * Terima satu kiriman data dari aplikasi synchronizer dan simpan lewat fungsi simpan_{table} (functions.php).
+     *
+     * Dulu satu data error (mis. ekskul tanpa pembina) menghentikan seluruh kiriman: data sesudahnya tidak pernah
+     * tersimpan. Kini setiap data disimpan dalam savepoint sendiri: yang gagal dibatalkan & dilaporkan, sisanya tetap
+     * masuk. Data yang dilewati (mis. rombel belum disinkron) juga dilaporkan. Kunci respons `json` tetap seperti dulu.
+     */
     public function synchronizer(){
         $items = json_decode(prepare_receive(request()->json));
-        $function = 'simpan_'.str_replace('-', '_', request()->table);
-        $result = [];
-        if(is_array($items)){
-            foreach($items as $k => $item){
-                $result[] = $function($item);
+        $tabel = str_replace('-', '_', (string) request()->table);
+        $function = 'simpan_'.$tabel;
+        // Hanya fungsi simpan_* untuk satu data (bukan sembarang fungsi yang kebetulan berawalan simpan_).
+        if(!preg_match('/^[a-z0-9_]+$/', $tabel) || !function_exists($function)
+            || (new \ReflectionFunction($function))->getNumberOfRequiredParameters() !== 1){
+            return response()->json(['message' => 'Jenis data sinkron tidak dikenal: '.$tabel], 422);
+        }
+        $items = is_array($items) ? $items : [];
+        $berhasil = 0;
+        $gagal = [];
+        sinkron_lupakan();
+        sinkron_ambil_lewati();
+        foreach(array_chunk($items, self::SINKRON_PER_COMMIT, true) as $potongan){
+            DB::beginTransaction();
+            try {
+                foreach($potongan as $urutan => $item){
+                    try {
+                        DB::transaction(function() use ($function, $item){
+                            $function($item);
+                        });
+                        $berhasil++;
+                    } catch (\Throwable $e) {
+                        sinkron_lupakan(); // yang "sudah disimpan" di data ini ikut dibatalkan
+                        $gagal[] = [
+                            'urutan' => $urutan,
+                            'data' => $this->identitasDataSinkron($item),
+                            'pesan' => Str::limit(preg_replace('/\s+/', ' ', $e->getMessage()), 300),
+                        ];
+                    }
+                }
+                DB::commit();
+            } catch (\Throwable $e) {
+                DB::rollBack(0);
+                throw $e;
             }
+        }
+        $lewati = sinkron_ambil_lewati();
+        $hasil = [
+            'tabel' => $tabel,
+            'jumlah' => count($items),
+            'berhasil' => $berhasil,
+            'gagal' => count($gagal),
+            'dilewati' => count($lewati),
+            'rincian_gagal' => array_slice($gagal, 0, 50),
+            'rincian_dilewati' => array_slice($lewati, 0, 50),
+        ];
+        if($gagal || $lewati){
+            Log::warning('Sinkron '.$tabel.': '.count($gagal).' gagal, '.count($lewati).' dilewati dari '.count($items).' data', [
+                'gagal' => array_slice($gagal, 0, 20),
+                'dilewati' => array_slice($lewati, 0, 20),
+            ]);
         }
         $data = [
             'json' => $items,
-			//'result' => $result,
+            'hasil' => $hasil,
         ];
+        if($gagal){
+            // Tetap status galat seperti dulu supaya synchronizer menampilkannya, tetapi data lain SUDAH tersimpan.
+            $data['message'] = 'Sinkron '.$tabel.': '.count($gagal).' dari '.count($items).' data gagal disimpan (data lainnya tetap tersimpan). Pertama: '.$gagal[0]['pesan'];
+            return response()->json($data, 500);
+        }
         return response()->json($data);
     }
+    /** Penanda singkat sebuah data sinkron untuk laporan gagal (ID & nama bila ada). */
+    private function identitasDataSinkron($item): array {
+        $item = (array) $item;
+        $kunci = ['peserta_didik_id', 'ptk_id', 'pembelajaran_id', 'anggota_rombel_id', 'rombongan_belajar_id',
+            'id_kelas_ekskul', 'dudi_id', 'nama', 'nm_ekskul', 'nama_mata_pelajaran'];
+        return array_filter(array_intersect_key($item, array_flip($kunci)), 'is_scalar');
+    }
+    /**
+     * Registrasi sekolah dari aplikasi sinkron Dapodik (mis. erapor-sync) ke e-Rapor yang baru di-install.
+     *
+     * Endpoint ini tanpa login, jadi dibatasi:
+     * - e-Rapor masih kosong (belum ada sekolah) → sekolah & admin dibuat;
+     * - sekolah yang sama sudah ada tetapi belum punya admin (registrasi sebelumnya terputus) → admin dibuat;
+     * - sekolah yang sama sudah punya admin → tidak mengubah apa pun (password admin TIDAK ditimpa);
+     * - sekolah lain → ditolak (satu e-Rapor untuk satu sekolah).
+     * Semua langkah dalam satu transaksi: gagal di tengah jalan → tidak ada sisa data setengah jadi.
+     */
     public function register(){
-        $data = $this->create_user(request()->sekolah);
+        try {
+            $data = DB::transaction(fn() => $this->create_user(request()->sekolah));
+        } catch (\Throwable $e) {
+            Log::error('Registrasi sekolah gagal', ['pesan' => $e->getMessage()]);
+            $data = $this->hasilRegistrasi(false, 'Registrasi gagal: '.Str::limit($e->getMessage(), 300));
+        }
         return response()->json($data);
+    }
+    private function hasilRegistrasi(bool $berhasil, string $pesan): array {
+        return [
+            'icon' => $berhasil ? 'tabler-check' : 'tabler-xbox-x',
+            'color' => $berhasil ? 'success' : 'error',
+            'title' => $berhasil ? 'Berhasil!' : 'Gagal!',
+            'text' => $pesan,
+        ];
+    }
+    /**
+     * Password admin dari Dapodik (man_akses.pengguna) sudah berupa hash bcrypt "$2b$…". Laravel tidak mengenali
+     * awalan $2b$ sehingga cast 'hashed' di model User meng-hash-nya LAGI → admin tidak bisa login. Awalan $2a$/$2b$
+     * diubah ke $2y$ (isi hash sama, password_verify tetap cocok); bila bukan hash, dianggap password biasa.
+     */
+    private function hashPasswordDapodik(?string $password): ?string {
+        if(!$password){
+            return NULL;
+        }
+        if(preg_match('/^\$2[aby]\$\d{2}\$[.\/A-Za-z0-9]{53}$/', $password)){
+            return '$2y$'.substr($password, 4);
+        }
+        return Hash::make($password);
     }
     private function create_user($data){
         $data = array_to_object($data);
-        $email = $data->pengguna->username;
-        $password = $data->pengguna->password;
         $set_data = $data;
-        $bentuk_pendidikan = config('erapor.bentuk_pendidikan');
-        $allowed = FALSE;
-        if($bentuk_pendidikan){
-            if(in_array($set_data->bentuk_pendidikan_id, $bentuk_pendidikan)){
-                $allowed = TRUE;
-            }
+        if(!$set_data || empty($set_data->sekolah_id)){
+            return $this->hasilRegistrasi(false, 'Data sekolah tidak dikirim.');
         }
-        if($allowed){
-            $get_kode_wilayah = $set_data->wilayah;
-            $kode_wilayah = $set_data->kode_wilayah;
-            $kecamatan = '-';
-            $kabupaten = '-';
-            $provinsi = '-';
-            if($get_kode_wilayah){
-                $kode_wilayah = $get_kode_wilayah->kode_wilayah;
-                if($get_kode_wilayah->parrent_recursive){
-                    $kecamatan = $get_kode_wilayah->parrent_recursive->nama;
-                    if($get_kode_wilayah->parrent_recursive->parrent_recursive){
-                        $kabupaten = $get_kode_wilayah->parrent_recursive->parrent_recursive->nama;
-                        if($get_kode_wilayah->parrent_recursive->parrent_recursive->parrent_recursive){
-                            $provinsi = $get_kode_wilayah->parrent_recursive->parrent_recursive->parrent_recursive->nama;
-                            MstWilayah::updateOrCreate(
-                                [
-                                    'kode_wilayah' => $get_kode_wilayah->parrent_recursive->parrent_recursive->parrent_recursive->kode_wilayah,
-                                ],
-                                [
-                                    'nama' => $get_kode_wilayah->parrent_recursive->parrent_recursive->parrent_recursive->nama,
-                                    'id_level_wilayah' => $get_kode_wilayah->parrent_recursive->parrent_recursive->parrent_recursive->id_level_wilayah,
-                                    'mst_kode_wilayah' => $get_kode_wilayah->parrent_recursive->parrent_recursive->parrent_recursive->mst_kode_wilayah,
-                                    'negara_id' => $get_kode_wilayah->parrent_recursive->parrent_recursive->parrent_recursive->negara_id,
-                                    'last_sync' => now(),
-                                ]
-                            );
-                        }
-                        MstWilayah::updateOrCreate(
-                            [
-                                'kode_wilayah' => $get_kode_wilayah->parrent_recursive->parrent_recursive->kode_wilayah,
-                            ],
-                            [
-                                'nama' => $get_kode_wilayah->parrent_recursive->parrent_recursive->nama,
-                                'id_level_wilayah' => $get_kode_wilayah->parrent_recursive->parrent_recursive->id_level_wilayah,
-                                'mst_kode_wilayah' => $get_kode_wilayah->parrent_recursive->parrent_recursive->mst_kode_wilayah,
-                                'negara_id' => $get_kode_wilayah->parrent_recursive->parrent_recursive->negara_id,
-                                'last_sync' => now(),
-                            ]
-                        );
-                    }
-                    MstWilayah::updateOrCreate(
-                        [
-                            'kode_wilayah' => $get_kode_wilayah->parrent_recursive->kode_wilayah,
-                        ],
-                        [
-                            'nama' => $get_kode_wilayah->parrent_recursive->nama,
-                            'id_level_wilayah' => $get_kode_wilayah->parrent_recursive->id_level_wilayah,
-                            'mst_kode_wilayah' => $get_kode_wilayah->parrent_recursive->mst_kode_wilayah,
-                            'negara_id' => $get_kode_wilayah->parrent_recursive->negara_id,
-                            'last_sync' => now(),
-                        ]
-                    );
-                }
+        $bentuk_pendidikan = config('erapor.bentuk_pendidikan') ?: [];
+        if(!in_array($set_data->bentuk_pendidikan_id ?? NULL, $bentuk_pendidikan)){
+            return $this->hasilRegistrasi(false, 'Jenjang sekolah tidak sesuai untuk e-Rapor ini.');
+        }
+        $pengguna = $set_data->pengguna ?? NULL;
+        $email = strtolower(trim((string) ($pengguna->username ?? '')));
+        $hash = $this->hashPasswordDapodik($pengguna->password ?? NULL);
+        if(!filter_var($email, FILTER_VALIDATE_EMAIL) || !$hash){
+            return $this->hasilRegistrasi(false, 'Akun operator/admin sekolah di Dapodik tidak ditemukan atau emailnya tidak valid.');
+        }
+        $sekolahLain = Sekolah::where('sekolah_id', '<>', $set_data->sekolah_id)->first();
+        if($sekolahLain){
+            return $this->hasilRegistrasi(false, 'e-Rapor ini sudah terdaftar untuk sekolah lain ('.$sekolahLain->nama.').');
+        }
+        $sekolahLama = Sekolah::find($set_data->sekolah_id);
+        if($sekolahLama && User::where('sekolah_id', $sekolahLama->sekolah_id)->whereNull('peserta_didik_id')->whereNull('guru_id')->exists()){
+            return $this->hasilRegistrasi(true, 'Sekolah sudah terdaftar di e-Rapor. Silakan lanjut kirim data. Login memakai akun admin yang sudah ada.');
+        }
+        $pemilikEmail = User::where('email', $email)->first();
+        if($pemilikEmail && ($pemilikEmail->peserta_didik_id || $pemilikEmail->guru_id)){
+            return $this->hasilRegistrasi(false, 'Email '.$email.' sudah dipakai akun guru/siswa di e-Rapor ini.');
+        }
+        // e-Rapor baru: semester aktif dari data awal bisa sudah lama → samakan dengan tanggal hari ini.
+        if(!$sekolahLama || !Semester::where('periode_aktif', 1)->exists()){
+            Artisan::call('app:update-smt');
+        }
+        $semester = Semester::where('periode_aktif', 1)->first();
+        if(!$semester){
+            return $this->hasilRegistrasi(false, 'Semester aktif belum ada. Jalankan: php artisan app:update-smt');
+        }
+        $kode_wilayah = $set_data->kode_wilayah ?? NULL;
+        $nama_wilayah = [];
+        $wilayah = $set_data->wilayah ?? NULL;
+        if($wilayah){
+            $kode_wilayah = $wilayah->kode_wilayah;
+            // kode_wilayah sekolah → kecamatan → kabupaten → provinsi (berantai lewat parrent_recursive)
+            for($w = $wilayah; $w; $w = $w->parrent_recursive ?? NULL){
                 MstWilayah::updateOrCreate(
+                    ['kode_wilayah' => $w->kode_wilayah],
                     [
-                        'kode_wilayah' => $get_kode_wilayah->kode_wilayah,
-                    ],
-                    [
-                        'nama' => $get_kode_wilayah->nama,
-                        'id_level_wilayah' => $get_kode_wilayah->id_level_wilayah,
-                        'mst_kode_wilayah' => $get_kode_wilayah->mst_kode_wilayah,
-                        'negara_id' => $get_kode_wilayah->negara_id,
+                        'nama' => $w->nama,
+                        'id_level_wilayah' => $w->id_level_wilayah,
+                        'mst_kode_wilayah' => $w->mst_kode_wilayah,
+                        'negara_id' => $w->negara_id,
                         'last_sync' => now(),
                     ]
                 );
+                $nama_wilayah[] = $w->nama;
             }
-            $sekolah = Sekolah::updateOrCreate(
-                ['sekolah_id' => $set_data->sekolah_id],
-                [
-                    'npsn' 					=> $set_data->npsn,
-                    'nss' 					=> $set_data->nss,
-                    'nama' 					=> $set_data->nama,
-                    'alamat' 				=> $set_data->alamat_jalan,
-                    'desa_kelurahan'		=> $set_data->desa_kelurahan,
-                    'kode_wilayah'			=> $kode_wilayah,
-                    'kecamatan' 			=> $kecamatan,
-                    'kabupaten' 			=> $kabupaten,
-                    'provinsi' 				=> $provinsi,
-                    'kode_pos' 				=> $set_data->kode_pos,
-                    'lintang' 				=> $set_data->lintang,
-                    'bujur' 				=> $set_data->bujur,
-                    'no_telp' 				=> $set_data->nomor_telepon,
-                    'no_fax' 				=> $set_data->nomor_fax,
-                    'email' 				=> $set_data->email,
-                    'website' 				=> $set_data->website,
-                    'status_sekolah'		=> $set_data->status_sekolah,
-                    'bentuk_pendidikan_id'  => $set_data->bentuk_pendidikan_id,
-                    'last_sync'				=> now(),
-                ]
-            );
-            $semester = Semester::where('periode_aktif', 1)->first();
-            $user = User::create([
-                'sekolah_id' => $sekolah->sekolah_id,
-                'name' => 'Administrator',
-                'email' => $email,
-                'password' => $password,
-                'last_sync'	=> now(),
-            ]);
-            $adminRole = Role::where('name', 'admin')->first();
-            $team = Team::updateOrCreate([
-                'name' => $semester->nama,
-                'display_name' => $semester->nama,
-                'description' => $semester->nama,
-            ]);
-            $user->addRole($adminRole, $team);
-            $output = [
-                'icon' => 'tabler-check',
-                'color' => 'success',
-                'title' => 'Berhasil!',
-                'text' => 'URL e-Rapor SMK v8 berhasil disimpan',
-            ]; 
-        } else {
-            $output = [
-                'color' => 'error',
-                'icon' => 'tabler-xbox-x',
-                'title' => 'Gagal!',
-                'text' => 'Sekolah tidak ditemukan',
-            ];
         }
-        return $output;
+        $sekolah = Sekolah::updateOrCreate(
+            ['sekolah_id' => $set_data->sekolah_id],
+            [
+                'npsn' 					=> $set_data->npsn,
+                'nss' 					=> $set_data->nss ?? NULL,
+                'nama' 					=> $set_data->nama,
+                'alamat' 				=> $set_data->alamat_jalan ?? NULL,
+                'desa_kelurahan'		=> $set_data->desa_kelurahan ?? NULL,
+                'kode_wilayah'			=> $kode_wilayah,
+                'kecamatan' 			=> $nama_wilayah[1] ?? '-',
+                'kabupaten' 			=> $nama_wilayah[2] ?? '-',
+                'provinsi' 				=> $nama_wilayah[3] ?? '-',
+                'kode_pos' 				=> $set_data->kode_pos ?? NULL,
+                'lintang' 				=> $set_data->lintang ?? NULL,
+                'bujur' 				=> $set_data->bujur ?? NULL,
+                'no_telp' 				=> $set_data->nomor_telepon ?? NULL,
+                'no_fax' 				=> $set_data->nomor_fax ?? NULL,
+                'email' 				=> $set_data->email ?? NULL,
+                'website' 				=> $set_data->website ?? NULL,
+                'status_sekolah'		=> $set_data->status_sekolah ?? NULL,
+                'bentuk_pendidikan_id'  => $set_data->bentuk_pendidikan_id,
+                'last_sync'				=> now(),
+            ]
+        );
+        $user = $pemilikEmail ?: new User();
+        $user->forceFill([
+            'sekolah_id' => $sekolah->sekolah_id,
+            'name' => $user->name ?: 'Administrator',
+            'email' => $email,
+            'password_dapo' => $pengguna->password,
+            'last_sync' => now(),
+        ]);
+        if(!$user->exists){
+            $user->password = Str::random(40); // sementara; diganti hash Dapodik di bawah
+        }
+        $user->save();
+        // Simpan hash Dapodik langsung (melewati cast 'hashed') agar tidak di-hash dua kali.
+        DB::table('users')->where('user_id', $user->user_id)->update(['password' => $hash]);
+        $team = Team::updateOrCreate([
+            'name' => $semester->nama,
+            'display_name' => $semester->nama,
+            'description' => $semester->nama,
+        ]);
+        if(!$user->hasRole('admin', $team)){
+            $user->addRole('admin', $team);
+        }
+        Log::info('Registrasi sekolah dari aplikasi sinkron', ['sekolah' => $sekolah->nama, 'npsn' => $sekolah->npsn]);
+        return $this->hasilRegistrasi(true, 'Registrasi berhasil. Login e-Rapor memakai email & password admin Dapodik ('.$email.'), lalu kirim data dari aplikasi sinkron.');
     }
 }

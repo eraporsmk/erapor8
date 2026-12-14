@@ -62,25 +62,17 @@ DB_PASSWORD=db_pass
 composer install
 ```
 
-## Generate App Key
+## Pasang aplikasi (satu perintah)
 
 ```bash
-php artisan key:generate
+php artisan app:install
 ```
 
-## Migration
+Membuat APP_KEY, database (bila belum ada), tabel, dan data awal, lalu mengatur semester aktif sesuai tanggal.
+Aman diulang bila terputus, dan **menolak berjalan** bila database sudah berisi data sekolah.
 
-- Membuat struktur table
-
-```bash
-php artisan migrate
-```
-
-- Jalankan seeder
-
-```bash
-php artisan db:seed
-```
+Setelah itu daftarkan sekolah lewat aplikasi sinkron Dapodik (**Registrasi ke e-Rapor**) atau
+`php artisan app:register`, lalu login memakai email & password admin Dapodik.
 
 ## Panduan Aplikasi
 
@@ -135,6 +127,98 @@ composer install
 ```bash
 php artisan app:update
 ```
+
+Database **dibackup otomatis** lebih dulu, lalu update berjalan dalam satu transaksi: bila ada error atau ada data
+yang berkurang, semua dibatalkan. Pilihan lain:
+
+```bash
+php artisan app:update --uji       # coba tanpa menyimpan apa pun
+php artisan app:update --db-lewat  # tanpa backup (tidak disarankan)
+php artisan app:update --help      # penjelasan lengkap
+```
+
+## Restore Database
+
+Dari **Pengaturan → Backup/Restore Database**: pilih berkas dari daftar atau unggah `.zip`, klik **Restore**, ketik
+`RESTORE`. Atau lewat terminal:
+
+```bash
+php artisan app:restore-backup     # pilih berkas dari daftar
+php artisan app:restore-backup --uji   # uji saja: dijalankan penuh lalu dibatalkan
+```
+
+Berkas diperiksa dulu, database sekarang dibackup dulu, dan penggantian isi berjalan dalam satu transaksi: gagal di
+tengah jalan (termasuk server mati) = dibatalkan, database tetap seperti semula. Unggah maks. 500 MB (per potongan);
+tombol **Uji Restore** di halaman memastikan berkas bisa dipakai tanpa mengubah database. Langkah lengkap ada di
+`PANDUAN-UPDATE-WINDOWS.md`.
+
+## Kesehatan & Log
+
+**Pengaturan → Kesehatan & Log** (khusus Admin):
+
+- **Cek Kesehatan** memeriksa versi aplikasi dibandingkan versi database (apakah `app:update` belum dijalankan),
+  koneksi dan ukuran database, Periode Aktif dibandingkan tanggal, backup terakhir, sisa ruang disk, folder yang harus
+  bisa ditulis, `storage:link`, ekstensi dan `memory_limit` PHP, alat backup, dan `APP_DEBUG` di server publik.
+  Halaman ini hanya memeriksa, tidak mengubah apa pun. Tombol **Salin Hasil** menyalin ringkasannya untuk dikirim saat
+  meminta bantuan.
+- **Log** membaca `storage/logs/*.log` dari bagian paling akhir, sehingga berkas ratusan MB tetap cepat dibuka dan
+  hemat memori. Tersedia filter Error/Peringatan, pencarian (menelusuri ke bagian lebih lama dengan *Cari lebih jauh*),
+  tombol **Unduh**, dan **Kosongkan** untuk berkas yang terlalu besar. `update.log` tidak bisa dikosongkan karena
+  dipakai daftar backup.
+- **Data Ganda** menampilkan data dobel hasil sinkron Dapodik di semester ini: rombel ganda, siswa ganda di rombel yang
+  sama, siswa di lebih dari satu kelas reguler, mapel ganda di rombel yang sama, dan ekskul ganda. Isinya sama dengan
+  `php artisan sinkron:cek-ganda` dan hanya membaca. Bila ada temuan, Cek Kesehatan ikut menampilkan peringatan.
+- Menu **Kesehatan & Log** diberi tanda angka bila Cek Kesehatan menemukan masalah atau hal yang perlu diperhatikan
+  (diperiksa saat aplikasi dibuka, disimpan 10 menit).
+
+## Kesiapan Rapor
+
+**Rapor → Kesiapan Rapor** (Admin) atau **Monitoring → Kesiapan Rapor** (Waka Kurikulum) menampilkan kelengkapan rapor
+**semua rombel dalam satu tabel**: nilai mapel, catatan wali kelas, ketidakhadiran, ekskul, dan kenaikan kelas (semester
+genap). Kokurikuler selalu ditampilkan sebagai **info** (walau masih 0) dan tidak menentukan status. Klik satu rombel untuk
+melihat mapel dan guru yang belum mengisi. Tombol **Unduh Excel** berisi sheet per rombel dan sheet daftar mapel yang
+belum lengkap, untuk mengingatkan guru. Mapel agama hanya menghitung siswa yang beragama sesuai mapel.
+
+**Wali Kelas → Kesiapan Rapor** menampilkan hitungan yang sama untuk kelas wali sendiri, beserta **nama siswa** yang
+belum punya catatan, ketidakhadiran, nilai ekskul, kenaikan kelas, dan nilai per mapel. Ada tautan **Isi Sekarang** ke
+menu terkait dan tombol **Salin daftar untuk guru** untuk mengingatkan guru mapel.
+
+## Unggah Excel Ketidakhadiran
+
+Di **Wali Kelas → Ketidakhadiran**, tombol **Unduh Template** memberi berkas Excel berisi siswa kelas itu (beserta angka
+yang sudah ada). Isi kolom Sakit, Izin, Tanpa Keterangan, lalu **Unggah Excel**. Angka masuk ke tabel dulu (baris
+yang berubah ditandai) dan **belum tersimpan** sampai tombol Simpan ditekan. Rekap absensi lain juga bisa diunggah asal
+punya kolom NISN atau Nama dan kolom Sakit, Izin, Tanpa Keterangan (atau S, I, A). Baris yang tidak cocok, ganda, atau
+isiannya bukan angka dilewati dan disebutkan.
+
+## Analisis Nilai
+
+**Rapor → Analisis Nilai** (Admin) atau **Monitoring → Analisis Nilai** (Waka Kurikulum) menampilkan gambaran nilai akhir
+rapor semester ini. Halaman ini hanya membaca data.
+
+- **Ringkasan**: rata-rata sekolah, sebaran nilai, jumlah kelas-mapel yang perlu dicek, dan jumlah siswa yang punya nilai
+  di bawah batas tuntas. Batas tuntas bisa diubah di halaman (bawaan 75, tersimpan di browser). Bila KKM pembelajaran
+  diisi, KKM itu yang dipakai.
+- **Per Kelas & Mapel**: jumlah dinilai, rata-rata, rentang, dan jumlah di bawah batas tuntas. Klik baris untuk melihat sebaran,
+  atau klik angka merah untuk melihat nama siswa di bawah batas tuntas (juga di Rekap Mapel dan Rekap Kelas). Isian yang perlu dicek diberi tanda: *semua nilai sama*, *hampir semua sama* (≥ 90%
+  siswa nilainya sama persis), *ada nilai 0*, dan *separuh lebih di bawah batas tuntas*. Nilai yang rapat (misalnya 82–86)
+  dianggap wajar dan tidak ditandai.
+- **Rekap Mapel**, **Rekap Kelas**, dan **Siswa Perlu Perhatian** (siswa dengan nilai di bawah batas tuntas, terbanyak lebih
+  dulu, sebagai bahan remedial).
+- **Unduh Excel** berisi keempat tabel itu.
+
+Pembelajaran yang dihitung sama dengan Kesiapan Rapor.
+
+## Nilai Ekskul Semua Siswa
+
+**Nilai Akademik → Ekskul Semua Siswa** (pembina ekskul) menampilkan **semua anggota ekskul dalam satu tabel**, tanpa
+memilih kelas satu per satu. Predikat dan deskripsi bisa diisi langsung per siswa. Saat predikat dipilih, deskripsi
+terisi otomatis dari kalimat bawaan (misalnya *Sangat aktif dalam kegiatan PRAMUKA*). Kalimat itu bisa diatur lewat
+**Atur kalimat otomatis** dan tersimpan di browser. **Isi Massal** bekerja seperti Wali Kelas → Kokurikuler: centang
+siswa, pilih predikat dan/atau tulis deskripsi (`{nama}` diganti nama depan siswa, `{ekskul}` diganti nama ekskul),
+lalu terapkan. Tersedia penyaring kelas, status (belum dinilai / belum disimpan), dan pencarian. Hanya pembina ekskul
+itu (atau Admin) yang bisa menyimpan. Menu lama **Nilai Ekstrakurikuler** (per kelas) tetap ada, dan keduanya memakai
+data yang sama.
 
 ## Edit file .env untuk menampilkan foto profile
 

@@ -4,6 +4,11 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\SettingController;
+use App\Http\Controllers\SistemController;
+use App\Http\Controllers\KesiapanRaporController;
+use App\Http\Controllers\NilaiEkskulController;
+use App\Http\Controllers\AnalisisNilaiController;
+use App\Http\Controllers\KetidakhadiranExcelController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\SinkronisasiController;
 use App\Http\Controllers\PtkController;
@@ -36,6 +41,9 @@ Route::group(['prefix' => 'sinkronisasi'], function () {
     Route::post('/synchronizer', [SinkronisasiController::class, 'synchronizer'])->middleware('auth.apikey');
     Route::post('/register', [SinkronisasiController::class, 'register']);
 });
+// Progres restore database: tanpa login & tanpa database (selama restore tabel token ikut diganti), id acak 32 karakter.
+// Dikecualikan dari mode pemeliharaan di bootstrap/app.php.
+Route::get('restore-status/{id}', [SettingController::class, 'status_restore'])->where('id', '[a-f0-9]{32}');
 Route::group(['middleware' => 'auth:sanctum'], function () {
     Route::group(['prefix' => 'dashboard'], function () {
         Route::get('/', [DashboardController::class, 'index']);
@@ -80,8 +88,27 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::post('/proses-backup', [SettingController::class, 'proses_backup']);
         Route::get('/unduh-backup/{file}', [SettingController::class, 'unduh_backup']);
         Route::post('/upload-restore', [SettingController::class, 'upload_restore']);
+        Route::post('/unggah-potongan', [SettingController::class, 'unggah_potongan']);
+        Route::post('/periksa-restore', [SettingController::class, 'periksa_restore']);
+        Route::post('/proses-restore', [SettingController::class, 'proses_restore']);
         Route::post('/hapus-file', [SettingController::class, 'hapus_file']);
         Route::post('/status-penilaian', [SettingController::class, 'status_penilaian']);
+    });
+    Route::get('kesiapan-rapor', [KesiapanRaporController::class, 'index']);
+    Route::get('kesiapan-rapor/unduh', [KesiapanRaporController::class, 'unduh']);
+    Route::get('kesiapan-rapor/walas', [KesiapanRaporController::class, 'walas']);
+    Route::get('analisis-nilai', [AnalisisNilaiController::class, 'index']);
+    Route::get('analisis-nilai/unduh', [AnalisisNilaiController::class, 'unduh']);
+    Route::get('nilai-ekskul', [NilaiEkskulController::class, 'index']);
+    Route::get('nilai-ekskul/siswa', [NilaiEkskulController::class, 'siswa']);
+    Route::post('nilai-ekskul/simpan', [NilaiEkskulController::class, 'simpan']);
+    Route::group(['prefix' => 'sistem'], function () {
+        Route::get('/kesehatan', [SistemController::class, 'kesehatan']);
+        Route::get('/data-ganda', [SistemController::class, 'data_ganda']);
+        Route::get('/log', [SistemController::class, 'log']);
+        Route::get('/log/baca', [SistemController::class, 'baca_log']);
+        Route::get('/log/unduh', [SistemController::class, 'unduh_log']);
+        Route::post('/log/kosongkan', [SistemController::class, 'kosongkan_log']);
     });
     Route::group(['prefix' => 'referensi'], function () {
         Route::group(['prefix' => 'ptk'], function () {
@@ -175,6 +202,8 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::post('/save', [WalasController::class, 'save']);
         Route::post('/get-data', [WalasController::class, 'get_data']);
         Route::post('/hapus', [WalasController::class, 'hapus']);
+        Route::get('/ketidakhadiran/template', [KetidakhadiranExcelController::class, 'template']);
+        Route::post('/ketidakhadiran/impor', [KetidakhadiranExcelController::class, 'impor']);
     });
     Route::group(['prefix' => 'praktik-kerja-lapangan'], function () {
         Route::get('/', [PklController::class, 'index']);

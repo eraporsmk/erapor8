@@ -2,12 +2,15 @@
 
 namespace Database\Seeders;
 
+use Database\Seeders\Concerns\KosongkanTabelAman;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use File;
 
 class AgamaSeeder extends Seeder
 {
+    use KosongkanTabelAman;
+
     /**
      * Run the database seeds.
      *
@@ -15,7 +18,7 @@ class AgamaSeeder extends Seeder
      */
     public function run()
     {
-        DB::table('ref.agama')->truncate();
+        $this->kosongkanTabel('ref.agama');
 		$json = File::get('database/data/ref_agama.json');
 		$data = json_decode($json);
         foreach($data as $obj){

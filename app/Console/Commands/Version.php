@@ -19,7 +19,7 @@ class Version extends Command
      *
      * @var string
      */
-    protected $description = 'Command description';
+    protected $description = 'Tampilkan versi aplikasi & database, lalu tawarkan menjalankan app:update';
 
     /**
      * Execute the console command.

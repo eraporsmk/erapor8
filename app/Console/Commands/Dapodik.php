@@ -47,7 +47,7 @@ class Dapodik extends Command
      *
      * @var string
      */
-    protected $description = 'Command description';
+    protected $description = 'Sinkron data langsung dari server Dapodik (dipakai menu Sinkronisasi)';
 
     /**
      * Execute the console command.

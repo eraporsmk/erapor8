@@ -5,6 +5,20 @@ export default [
     children: [
       {
         icon: { icon: 'tabler-hand-finger-right' },
+        title: 'Kesiapan Rapor',
+        to: 'monitoring-kesiapan-rapor',
+        subject: 'Waka',
+        action: 'read',
+      },
+      {
+        icon: { icon: 'tabler-hand-finger-right' },
+        title: 'Analisis Nilai',
+        to: 'monitoring-analisis-nilai',
+        subject: 'Waka',
+        action: 'read',
+      },
+      {
+        icon: { icon: 'tabler-hand-finger-right' },
         title: 'Nilai Akademik',
         to: 'monitoring-penilaian',
         subject: 'Waka',

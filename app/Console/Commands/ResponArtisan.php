@@ -18,7 +18,7 @@ class ResponArtisan extends Command
      *
      * @var string
      */
-    protected $description = 'Command description';
+    protected $description = 'Internal: menampilkan respon perintah artisan ke aplikasi';
 
     /**
      * Execute the console command.

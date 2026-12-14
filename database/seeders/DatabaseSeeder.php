@@ -2,9 +2,12 @@
 namespace Database\Seeders;
 
 use Illuminate\Database\Seeder;
+use Database\Seeders\Concerns\KosongkanTabelAman;
 
 class DatabaseSeeder extends Seeder
 {
+    use KosongkanTabelAman;
+
     /**
      * Seed the application's database.
      *
@@ -12,6 +15,7 @@ class DatabaseSeeder extends Seeder
      */
     public function run()
     {
+        $this->pastikanInstalasiBaru();
         $this->call([
 			SettingSeeder::class,
 			AgamaSeeder::class,

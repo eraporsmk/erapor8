@@ -38,6 +38,13 @@ export default [
         action: 'read',
         subject: 'Ekskul',
       },
+      {
+        title: 'Ekskul Semua Siswa',
+        to: 'nilai-akademik-ekstrakurikuler-semua',
+        icon: { icon: 'tabler-hand-finger-right' },
+        action: 'read',
+        subject: 'Ekskul',
+      },
     ],
   },
 ]

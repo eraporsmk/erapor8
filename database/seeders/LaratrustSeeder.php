@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use Database\Seeders\Concerns\KosongkanTabelAman;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -9,6 +10,8 @@ use Illuminate\Support\Facades\Config;
 
 class LaratrustSeeder extends Seeder
 {
+    use KosongkanTabelAman;
+
     /**
      * Run the database seeds.
      *
@@ -84,17 +87,17 @@ class LaratrustSeeder extends Seeder
         $this->command->info('Truncating User, Role and Permission tables');
         Schema::disableForeignKeyConstraints();
 
-        DB::table('permission_role')->truncate();
-        DB::table('permission_user')->truncate();
-        DB::table('role_user')->truncate();
+        $this->kosongkanTabel('permission_role');
+        $this->kosongkanTabel('permission_user');
+        $this->kosongkanTabel('role_user');
 
         if (Config::get('laratrust_seeder.truncate_tables')) {
-            DB::table('roles')->truncate();
-            DB::table('permissions')->truncate();
+            $this->kosongkanTabel('roles');
+            $this->kosongkanTabel('permissions');
             
             if (Config::get('laratrust_seeder.create_users')) {
                 $usersTable = (new \App\Models\User)->getTable();
-                DB::table($usersTable)->truncate();
+                $this->kosongkanTabel($usersTable);
             }
         }
 
