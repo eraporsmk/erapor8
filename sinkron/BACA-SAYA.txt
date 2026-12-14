@@ -1,5 +1,5 @@
 =====================================================================
-  e-Rapor SMK Synchronizer (versi Go)  v2.0.3-go
+  e-Rapor SMK Synchronizer (versi Go)  v2.0.4-go
   by mryes | SMK BUDI UTOMO WAY JEPARA LAMPUNG TIMUR
 =====================================================================
 
@@ -12,10 +12,32 @@ tahan untuk data besar: dikirim per potongan dan dicoba ulang otomatis
 bila e-Rapor sedang lambat.
 
 
+!!! WAJIB SEBELUM MEMAKAI APLIKASI INI !!!
+------------------------------------------
+  Jalankan dapodik-normalizer.exe TERLEBIH DAHULU (cukup sekali per
+  komputer Dapodik, ulangi bila Dapodik di-install ulang / di-update).
+
+  dapodik-normalizer.exe membuka akses database Dapodik untuk aplikasi
+  di komputer ini saja (localhost), sehingga erapor-sync.exe bisa
+  membaca data Dapodik tanpa password. Tidak mengubah data Dapodik.
+
+  Caranya:
+    1. Klik kanan dapodik-normalizer.exe -> "Run as administrator".
+    2. Saat muncul "Folder Dapodik:", tekan Enter untuk folder bawaan
+       C:\Program Files (x86)\Dapodik\database
+       (atau ketik / drag & drop folder Dapodik bila di lokasi lain).
+    3. Tunggu sampai muncul keterangan berhasil, lalu tutup jendelanya.
+    4. Baru jalankan erapor-sync.exe (lihat CARA MEMAKAI di bawah).
+
+  Tanpa langkah ini, langkah 1 di aplikasi akan gagal dengan pesan
+  "Password database Dapodik salah atau kosong".
+
+
 ISI ZIP
 -------
   erapor-sync.exe         Aplikasi untuk Windows 64-bit (pakai yang ini)
   erapor-sync-32bit.exe   Untuk Windows 32-bit (komputer lama)
+  dapodik-normalizer.exe  WAJIB dijalankan lebih dulu (lihat di atas)
   BACA-SAYA.txt           Panduan ini
 
 
@@ -35,12 +57,14 @@ SYARAT
          -> komputer Dapodik harus terhubung ke internet saat kirim data
     Masih e-Rapor 8.0.4 atau lebih lama? Perbarui dulu e-Rapor ke versi
     terbaru.
-  - Password database Dapodik: biasanya tidak perlu diisi. Hanya diisi
-    jika aplikasi menampilkan "password salah atau kosong".
+  - dapodik-normalizer.exe sudah dijalankan (lihat bagian WAJIB di
+    atas). Setelah itu password database Dapodik tidak perlu diisi.
 
 
 CARA MEMAKAI
 ------------
+  0. Pastikan dapodik-normalizer.exe SUDAH dijalankan (bagian WAJIB).
+
   1. Ekstrak ZIP ini ke folder mana saja, misalnya C:\eRapor-Sync-Go
      (jangan dijalankan langsung dari dalam ZIP).
 
@@ -55,8 +79,10 @@ CARA MEMAKAI
        Host 127.0.0.1 | Port 54532 | Database pendataan | User postgres
      Password biarkan kosong. Aplikasi langsung mencoba terhubung.
      Jika status "Terhubung ke Dapodik" sudah hijau, lanjut ke langkah 2.
-     Jika muncul "password salah atau kosong", isi password database
-     Dapodik sekolah Anda lalu klik Hubungkan.
+     Jika muncul "password salah atau kosong", berarti
+     dapodik-normalizer.exe belum dijalankan: tutup aplikasi ini,
+     jalankan dapodik-normalizer.exe (Run as administrator), lalu buka
+     lagi erapor-sync.exe.
 
   4. Langkah 2 - Pilih Sekolah & Semester
      Pilih sekolah, klik Pilih. Semester bawaan: tahun ajaran aktif
@@ -87,6 +113,8 @@ CARA MEMAKAI
   6. Langkah 4 - Kirim Data
      Klik "Kirim Semua Data", atau tombol "Kirim" per baris.
      Progres dan pesan error tampil di kotak log.
+     Bila ada error, klik "Lihat Log Error" atau "Buka Folder Log"
+     (lihat bagian LOG ERROR di bawah).
 
   Setiap langkah punya tombol "?" berisi penjelasan lengkap, termasuk
   alasan jika jumlah data 0 dan cara memperbaikinya di Dapodik.
@@ -107,6 +135,32 @@ JIKA E-RAPOR DI VPS / HOSTING
      dikirim per potongan dan dicoba ulang otomatis bila koneksi lambat.
 
 
+LOG ERROR
+---------
+  Semua kejadian kirim data dicatat di folder "logs" (di samping
+  erapor-sync.exe), mirip storage\logs\laravel.log di e-Rapor:
+
+    logs\sinkron-TAHUN-BULAN-TANGGAL.log
+        Satu baris per kejadian, contoh:
+        [2026-12-14 07:37:49] sinkron.ERROR: Peserta Didik Aktif
+        potongan 4: BARIS BERMASALAH ditemukan {"identitas":{"nama":
+        "...","nisn":"...","peserta_didik_id":"..."},"pesan":"HTTP 500
+        (...)","semester_id":"20261",...}
+    logs\respons\
+        Isi lengkap balasan e-Rapor yang gagal (.html / .json), bisa
+        dibuka di browser untuk melihat pesan error e-Rapor.
+
+  Bila e-Rapor menolak satu potongan data (HTTP 500), aplikasi
+  memecah potongan itu sampai ketemu baris (siswa / guru / rombel)
+  penyebabnya. Baris itu dicatat di log dan dilewati, data lainnya
+  tetap terkirim. Perbaiki data tersebut di Dapodik, lalu kirim ulang.
+  Bila lebih dari 30 baris gagal, pengiriman dihentikan karena
+  kemungkinan besar masalahnya ada di server e-Rapor (lihat juga
+  storage\logs\laravel.log di folder e-Rapor).
+
+  Saat meminta bantuan, kirimkan file logs\sinkron-*.log tersebut.
+
+
 PENGATURAN
 ----------
   Pengaturan disimpan di file config.json di folder yang sama dengan
@@ -120,6 +174,19 @@ PERINTAH TAMBAHAN (opsional, lewat Command Prompt)
                                  ke e-Rapor (cek jumlah & error).
   erapor-sync.exe -port 7020     Pakai port lain bila 7011 terpakai.
   erapor-sync.exe -no-browser    Jangan buka browser otomatis.
+
+
+PERUBAHAN v2.0.4
+----------------
+  - Log error ke file: logs\sinkron-(tanggal).log dan logs\respons\
+    (lihat bagian LOG ERROR). Tombol baru "Lihat Log Error" dan
+    "Buka Folder Log" di langkah 4.
+  - Potongan yang ditolak e-Rapor (HTTP 500) tidak lagi menghentikan
+    seluruh pengiriman: potongan dipecah, baris bermasalah dicatat
+    (ID, nama, NISN, pesan error) dan dilewati, sisanya tetap dikirim.
+  - Pesan error HTML dari e-Rapor diringkas menjadi teks yang bisa
+    dibaca, bukan kode HTML panjang.
+  - Panduan: dapodik-normalizer.exe wajib dijalankan lebih dulu.
 
 
 PERUBAHAN v2.0.2 - v2.0.3
@@ -150,8 +217,12 @@ PERUBAHAN v2.0.1
 MASALAH UMUM
 ------------
   - "Password database Dapodik salah atau kosong"
-      Database Dapodik di komputer Anda meminta password. Isi password
-      database Dapodik, klik Hubungkan (cukup sekali, akan tersimpan).
+      dapodik-normalizer.exe belum dijalankan (atau Dapodik baru saja
+      di-install ulang / di-update). Jalankan dapodik-normalizer.exe
+      dengan "Run as administrator", lalu klik Hubungkan lagi.
+  - "... potongan N gagal: HTTP 500"
+      e-Rapor menolak sebagian data. Klik "Lihat Log Error": baris
+      "BARIS BERMASALAH" menunjukkan siswa/guru/rombel penyebabnya.
   - "Tidak bisa terhubung ke database Dapodik"
       Win+R -> services.msc -> pastikan DapodikDB "Running".
   - Sekolah tidak muncul di daftar
