@@ -11,7 +11,8 @@ definePage({
 
 const route = useRoute()
 const router = useRouter()
-const tab = ref(route.query.tab === 'log' ? 'log' : 'kesehatan')
+const TAB = ['kesehatan', 'ganda', 'log']
+const tab = ref(TAB.includes(route.query.tab) ? route.query.tab : 'kesehatan')
 
 // ---------------------------------------------------------------- Pemberitahuan singkat
 const snackbar = ref({ tampil: false, warna: 'success', teks: '' })
@@ -66,8 +67,8 @@ const muatKesehatan = async () => {
   }
 }
 const bukaTautan = tautan => {
-  if (tautan === 'log')
-    tab.value = 'log'
+  if (tautan === 'log' || tautan === 'ganda')
+    tab.value = tautan
   else if (tautan)
     router.push({ name: tautan })
 }
@@ -195,15 +196,40 @@ const bukaTabLog = async () => {
   logDimuat = true
   await muatDaftarLog() // memilih berkas → watch di atas langsung membaca log
 }
-watch(tab, t => {
-  router.replace({ query: { ...route.query, tab: t === 'log' ? 'log' : undefined } })
+// ---------------------------------------------------------------- Data Ganda (sama dengan php artisan sinkron:cek-ganda)
+const memuatGanda = ref(false)
+const ganda = ref(null)
+const jumlahGanda = computed(() => (ganda.value?.kelompok ?? []).reduce((n, k) => n + k.baris.length, 0))
+const muatGanda = async () => {
+  memuatGanda.value = true
+  try {
+    ganda.value = await $api('/sistem/data-ganda', { query: { semester_id: $semester.semester_id } })
+  } catch (error) {
+    beritahu('error', pesanGalat(error, 'Data ganda gagal diperiksa.'))
+  } finally {
+    memuatGanda.value = false
+  }
+}
+const salinGanda = () => {
+  const teks = ganda.value.kelompok.filter(k => k.baris.length).map(k =>
+    [`${k.judul}: ${k.baris.length}`, k.kolom.join(' | '), ...k.baris.map(b => b.join(' | '))].join('\n'),
+  ).join('\n\n')
+  salin(`Data ganda semester ${ganda.value.semester}\n\n${teks || 'Tidak ada data dobel.'}`, 'Hasil cek data ganda disalin.')
+}
+
+const bukaTab = t => {
   if (t === 'log')
     bukaTabLog()
+  if (t === 'ganda' && !ganda.value && !memuatGanda.value)
+    muatGanda()
+}
+watch(tab, t => {
+  router.replace({ query: { ...route.query, tab: t === 'kesehatan' ? undefined : t } })
+  bukaTab(t)
 })
 onMounted(() => {
   muatKesehatan()
-  if (tab.value === 'log')
-    bukaTabLog()
+  bukaTab(tab.value)
 })
 </script>
 
@@ -211,6 +237,7 @@ onMounted(() => {
   <section>
     <VTabs v-model="tab" class="mb-4">
       <VTab value="kesehatan" prepend-icon="tabler-heartbeat">Cek Kesehatan</VTab>
+      <VTab value="ganda" prepend-icon="tabler-copy">Data Ganda</VTab>
       <VTab value="log" prepend-icon="tabler-file-text">Log</VTab>
     </VTabs>
 
@@ -263,12 +290,71 @@ onMounted(() => {
                 </div>
                 <template v-if="c.tautan" #append>
                   <VBtn size="small" variant="tonal" @click="bukaTautan(c.tautan)">
-                    {{ c.tautan === 'log' ? 'Buka Log' : 'Buka' }}
+                    {{ { log: 'Buka Log', ganda: 'Lihat Rincian' }[c.tautan] || 'Buka' }}
                   </VBtn>
                 </template>
               </VListItem>
             </template>
           </VList>
+        </VCard>
+      </VWindowItem>
+
+      <!-- ============================================================ Data Ganda -->
+      <VWindowItem value="ganda">
+        <VCard>
+          <VCardItem class="pb-4">
+            <VCardTitle>Data Ganda</VCardTitle>
+            <VCardSubtitle class="text-wrap">
+              Data dobel hasil sinkron Dapodik<span v-if="ganda"> semester {{ ganda.semester }}</span>. Hanya memeriksa,
+              tidak ada yang diubah. Rapikan di Dapodik / e-Rapor, lalu sinkron ulang.
+            </VCardSubtitle>
+            <template #append>
+              <div class="d-flex gap-2 flex-wrap">
+                <VBtn variant="tonal" prepend-icon="tabler-copy" :disabled="!ganda" @click="salinGanda">Salin Hasil</VBtn>
+                <VBtn prepend-icon="tabler-refresh" :loading="memuatGanda" @click="muatGanda">Periksa Ulang</VBtn>
+              </div>
+            </template>
+          </VCardItem>
+          <VDivider />
+          <VCardText v-if="memuatGanda && !ganda" class="text-center py-10">
+            <VProgressCircular :size="60" indeterminate color="primary" />
+          </VCardText>
+          <template v-else-if="ganda">
+            <VCardText v-if="!jumlahGanda">
+              <VAlert type="success" variant="tonal">
+                Tidak ada rombel, siswa, mapel, atau ekstrakurikuler yang dobel di semester ini.
+              </VAlert>
+            </VCardText>
+            <VExpansionPanels v-else variant="accordion" multiple class="pa-4">
+              <VExpansionPanel v-for="k in ganda.kelompok" :key="k.kunci" :disabled="!k.baris.length">
+                <VExpansionPanelTitle>
+                  <div class="d-flex align-center gap-3 flex-wrap">
+                    <VChip size="small" :color="k.baris.length ? 'warning' : 'success'" label>
+                      {{ k.baris.length ? `${k.baris.length} temuan` : 'Tidak ada' }}
+                    </VChip>
+                    <div>
+                      <div class="font-weight-medium">{{ k.judul }}</div>
+                      <div class="text-body-2 text-medium-emphasis">{{ k.keterangan }}</div>
+                    </div>
+                  </div>
+                </VExpansionPanelTitle>
+                <VExpansionPanelText>
+                  <VTable density="compact" class="border rounded">
+                    <thead>
+                      <tr>
+                        <th v-for="kolom in k.kolom" :key="kolom">{{ kolom }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="(b, i) in k.baris" :key="i">
+                        <td v-for="(isi, j) in b" :key="j">{{ isi }}</td>
+                      </tr>
+                    </tbody>
+                  </VTable>
+                </VExpansionPanelText>
+              </VExpansionPanel>
+            </VExpansionPanels>
+          </template>
         </VCard>
       </VWindowItem>
 

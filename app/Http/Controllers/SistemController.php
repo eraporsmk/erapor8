@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Semester;
 use App\Models\Setting;
 use App\Services\BackupDatabase;
+use App\Services\CekDataGanda;
 use App\Services\RestoreDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -14,6 +15,7 @@ use Throwable;
 /**
  * Pengaturan → Kesehatan & Log (khusus Administrator).
  * - Cek Kesehatan: keadaan instalasi dalam satu layar (versi, database, semester, backup, disk, folder, PHP).
+ * - Data Ganda: data dobel hasil sinkron Dapodik (sama dengan php artisan sinkron:cek-ganda).
  * - Log: membaca storage/logs/*.log dari BELAKANG, sehingga berkas ratusan MB tetap terbuka cepat dan hemat memori.
  */
 class SistemController extends Controller
@@ -35,7 +37,7 @@ class SistemController extends Controller
         }
         $cek = [];
         foreach (['cekVersi', 'cekDatabase', 'cekSemester', 'cekBackup', 'cekDisk', 'cekFolder', 'cekStorageLink',
-            'cekLog', 'cekPhp', 'cekPgDump', 'cekDebug'] as $fungsi) {
+            'cekDataGanda', 'cekLog', 'cekPhp', 'cekPgDump', 'cekDebug'] as $fungsi) {
             try {
                 $cek[] = $this->$fungsi();
             } catch (Throwable $e) {
@@ -265,6 +267,43 @@ class SistemController extends Controller
         }
 
         return $this->hasil('debug', 'Mode Debug', 'baik', $nilai, $debug ? 'Debug aktif, wajar untuk jaringan lokal sekolah.' : 'Debug mati.');
+    }
+
+    private function cekDataGanda(): array
+    {
+        $semester_id = $this->semesterId();
+        $kelompok = CekDataGanda::jalankan($semester_id);
+        $isi = array_filter($kelompok, fn ($k) => count($k['baris']));
+        if (!$isi) {
+            return $this->hasil('ganda', 'Data Ganda', 'baik', 'Tidak ada', 'Tidak ada rombel, siswa, mapel, atau ekskul yang dobel di semester ini.');
+        }
+        $jumlah = array_sum(array_map(fn ($k) => count($k['baris']), $isi));
+        $rincian = implode(', ', array_map(fn ($k) => $k['judul'].' ('.count($k['baris']).')', $isi));
+
+        return $this->hasil('ganda', 'Data Ganda', 'peringatan', $jumlah.' temuan', $rincian.'.',
+            'Lihat tab Data Ganda, rapikan di Dapodik / e-Rapor, lalu sinkron ulang.', 'ganda');
+    }
+
+    // ------------------------------------------------------------------ Data Ganda
+
+    /** GET api/sistem/data-ganda — rincian data dobel semester ini (hanya membaca). */
+    public function data_ganda()
+    {
+        if ($tolak = $this->bukanAdmin()) {
+            return $tolak;
+        }
+        $semester_id = $this->semesterId();
+
+        return response()->json([
+            'semester' => Semester::find($semester_id)?->nama ?? $semester_id,
+            'kelompok' => CekDataGanda::jalankan($semester_id),
+        ]);
+    }
+
+    private function semesterId(): string
+    {
+        return (string) (Semester::find(request()->semester_id)?->semester_id
+            ?? Semester::where('periode_aktif', 1)->orderByDesc('semester_id')->value('semester_id'));
     }
 
     // ------------------------------------------------------------------ Log

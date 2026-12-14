@@ -37,6 +37,7 @@ declare module 'vue-router/auto-routes' {
     'nilai-akademik-asesmen-sumatif': RouteRecordInfo<'nilai-akademik-asesmen-sumatif', '/nilai-akademik/asesmen-sumatif', Record<never, never>, Record<never, never>>,
     'nilai-akademik-capaian-kompetensi': RouteRecordInfo<'nilai-akademik-capaian-kompetensi', '/nilai-akademik/capaian-kompetensi', Record<never, never>, Record<never, never>>,
     'nilai-akademik-ekstrakurikuler': RouteRecordInfo<'nilai-akademik-ekstrakurikuler', '/nilai-akademik/ekstrakurikuler', Record<never, never>, Record<never, never>>,
+    'nilai-akademik-ekstrakurikuler-semua': RouteRecordInfo<'nilai-akademik-ekstrakurikuler-semua', '/nilai-akademik/ekstrakurikuler-semua', Record<never, never>, Record<never, never>>,
     'nilai-akademik-nilai-akhir': RouteRecordInfo<'nilai-akademik-nilai-akhir', '/nilai-akademik/nilai-akhir', Record<never, never>, Record<never, never>>,
     'nilai-akademik-nilai-sikap': RouteRecordInfo<'nilai-akademik-nilai-sikap', '/nilai-akademik/nilai-sikap', Record<never, never>, Record<never, never>>,
     'nilai-akademik-nilai-sikap-id': RouteRecordInfo<'nilai-akademik-nilai-sikap-id', '/nilai-akademik/nilai-sikap/:id', { id: ParamValue<true> }, { id: ParamValue<false> }>,

@@ -165,6 +165,9 @@ tombol **Uji Restore** di halaman memastikan berkas bisa dipakai tanpa mengubah 
   hemat memori. Tersedia filter Error/Peringatan, pencarian (menelusuri ke bagian lebih lama dengan *Cari lebih jauh*),
   tombol **Unduh**, dan **Kosongkan** untuk berkas yang terlalu besar. `update.log` tidak bisa dikosongkan karena
   dipakai daftar backup.
+- **Data Ganda** menampilkan data dobel hasil sinkron Dapodik di semester ini: rombel ganda, siswa ganda di rombel yang
+  sama, siswa di lebih dari satu kelas reguler, mapel ganda di rombel yang sama, dan ekskul ganda. Isinya sama dengan
+  `php artisan sinkron:cek-ganda` dan hanya membaca. Bila ada temuan, Cek Kesehatan ikut menampilkan peringatan.
 - Menu **Kesehatan & Log** diberi tanda angka bila Cek Kesehatan menemukan masalah atau hal yang perlu diperhatikan
   (diperiksa saat aplikasi dibuka, disimpan 10 menit).
 
@@ -175,6 +178,17 @@ tombol **Uji Restore** di halaman memastikan berkas bisa dipakai tanpa mengubah 
 dipakai), dan kenaikan kelas (semester genap). Klik satu rombel untuk melihat mapel dan guru yang belum mengisi.
 Tombol **Unduh Excel** berisi sheet per rombel dan sheet daftar mapel yang belum lengkap, untuk mengingatkan guru.
 Hitungannya sama dengan halaman wali kelas. Mapel agama hanya menghitung siswa yang beragama sesuai mapel.
+
+## Nilai Ekskul Semua Siswa
+
+**Nilai Akademik → Ekskul Semua Siswa** (pembina ekskul) menampilkan **semua anggota ekskul dalam satu tabel**, tanpa
+memilih kelas satu per satu. Predikat dan deskripsi bisa diisi langsung per siswa. Saat predikat dipilih, deskripsi
+terisi otomatis dari kalimat bawaan (misalnya *Sangat aktif dalam kegiatan PRAMUKA*). Kalimat itu bisa diatur lewat
+**Atur kalimat otomatis** dan tersimpan di browser. **Isi Massal** bekerja seperti Wali Kelas → Kokurikuler: centang
+siswa, pilih predikat dan/atau tulis deskripsi (`{nama}` diganti nama depan siswa, `{ekskul}` diganti nama ekskul),
+lalu terapkan. Tersedia penyaring kelas, status (belum dinilai / belum disimpan), dan pencarian. Hanya pembina ekskul
+itu (atau Admin) yang bisa menyimpan. Menu lama **Nilai Ekstrakurikuler** (per kelas) tetap ada, dan keduanya memakai
+data yang sama.
 
 ## Edit file .env untuk menampilkan foto profile
 
