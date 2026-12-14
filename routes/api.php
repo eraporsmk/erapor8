@@ -8,6 +8,7 @@ use App\Http\Controllers\SistemController;
 use App\Http\Controllers\KesiapanRaporController;
 use App\Http\Controllers\NilaiEkskulController;
 use App\Http\Controllers\AnalisisNilaiController;
+use App\Http\Controllers\KetidakhadiranExcelController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\SinkronisasiController;
 use App\Http\Controllers\PtkController;
@@ -95,6 +96,7 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
     });
     Route::get('kesiapan-rapor', [KesiapanRaporController::class, 'index']);
     Route::get('kesiapan-rapor/unduh', [KesiapanRaporController::class, 'unduh']);
+    Route::get('kesiapan-rapor/walas', [KesiapanRaporController::class, 'walas']);
     Route::get('analisis-nilai', [AnalisisNilaiController::class, 'index']);
     Route::get('analisis-nilai/unduh', [AnalisisNilaiController::class, 'unduh']);
     Route::get('nilai-ekskul', [NilaiEkskulController::class, 'index']);
@@ -200,6 +202,8 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::post('/save', [WalasController::class, 'save']);
         Route::post('/get-data', [WalasController::class, 'get_data']);
         Route::post('/hapus', [WalasController::class, 'hapus']);
+        Route::get('/ketidakhadiran/template', [KetidakhadiranExcelController::class, 'template']);
+        Route::post('/ketidakhadiran/impor', [KetidakhadiranExcelController::class, 'impor']);
     });
     Route::group(['prefix' => 'praktik-kerja-lapangan'], function () {
         Route::get('/', [PklController::class, 'index']);

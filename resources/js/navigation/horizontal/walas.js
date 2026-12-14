@@ -4,6 +4,14 @@ export default [
     icon: { icon: 'tabler-copy' },
     children: [
       {
+        // Kelengkapan rapor kelas sendiri + nama siswa / guru mapel yang belum mengisi
+        title: 'Kesiapan Rapor',
+        to: 'walas-kesiapan-rapor',
+        icon: { icon: 'tabler-hand-finger-right' },
+        action: 'read',
+        subject: 'Wali',
+      },
+      {
         title: 'Catatan Sikap',
         to: 'walas-catatan-sikap',
         icon: { icon: 'tabler-hand-finger-right' },

@@ -54,7 +54,7 @@ const headers = computed(() => {
     { title: 'Ekskul', key: 'ekskul', align: 'center', sortable: false },
   ]
   if (data.value?.pakai_kokurikuler)
-    h.push({ title: 'Kokurikuler', key: 'kokurikuler', align: 'center', sortable: false })
+    h.push({ title: 'Kokurikuler (info)', key: 'kokurikuler', align: 'center', sortable: false })
   if (data.value?.genap)
     h.push({ title: 'Kenaikan', key: 'kenaikan', align: 'center', sortable: false })
   h.push({ title: 'Status', key: 'status', align: 'center' })
@@ -166,7 +166,8 @@ const unduh = async () => {
           <template v-for="kolom in ['catatan', 'absensi', 'ekskul', 'kokurikuler', 'kenaikan']" #[`item.${kolom}`]="{ item }"
             :key="kolom">
             <span v-if="!item[kolom]" class="text-disabled">–</span>
-            <VChip v-else size="small" label :color="warnaSel(item[kolom].isi, item[kolom].dari)">
+            <VChip v-else size="small" label :variant="kolom === 'kokurikuler' ? 'outlined' : 'tonal'"
+              :color="kolom === 'kokurikuler' ? 'secondary' : warnaSel(item[kolom].isi, item[kolom].dari)">
               {{ item[kolom].dari === 0 ? 'tidak ada' : `${item[kolom].isi}/${item[kolom].dari}` }}
             </VChip>
           </template>
@@ -230,7 +231,7 @@ const unduh = async () => {
         <VCardText class="text-body-2 text-disabled">
           Mapel agama hanya menghitung siswa yang beragama sesuai mapel. Ekskul dihitung per nilai ekskul (siswa bisa
           ikut lebih dari satu ekskul).
-          <template v-if="data.pakai_kokurikuler">Kokurikuler ikut diperiksa karena sudah dipakai di semester ini.</template>
+          <template v-if="data.pakai_kokurikuler">Kokurikuler hanya ditampilkan sebagai informasi, tidak menentukan status.</template>
           <template v-if="data.genap">Kenaikan kelas diperiksa karena ini semester genap.</template>
           Diperbarui {{ data.waktu }}.
         </VCardText>

@@ -174,10 +174,22 @@ tombol **Uji Restore** di halaman memastikan berkas bisa dipakai tanpa mengubah 
 ## Kesiapan Rapor
 
 **Rapor → Kesiapan Rapor** (Admin) atau **Monitoring → Kesiapan Rapor** (Waka Kurikulum) menampilkan kelengkapan rapor
-**semua rombel dalam satu tabel**: nilai mapel, catatan wali kelas, ketidakhadiran, ekskul, kokurikuler (bila sudah
-dipakai), dan kenaikan kelas (semester genap). Klik satu rombel untuk melihat mapel dan guru yang belum mengisi.
-Tombol **Unduh Excel** berisi sheet per rombel dan sheet daftar mapel yang belum lengkap, untuk mengingatkan guru.
-Hitungannya sama dengan halaman wali kelas. Mapel agama hanya menghitung siswa yang beragama sesuai mapel.
+**semua rombel dalam satu tabel**: nilai mapel, catatan wali kelas, ketidakhadiran, ekskul, dan kenaikan kelas (semester
+genap). Kokurikuler hanya ditampilkan sebagai **info** dan tidak menentukan status lengkap/belum. Klik satu rombel untuk
+melihat mapel dan guru yang belum mengisi. Tombol **Unduh Excel** berisi sheet per rombel dan sheet daftar mapel yang
+belum lengkap, untuk mengingatkan guru. Mapel agama hanya menghitung siswa yang beragama sesuai mapel.
+
+**Wali Kelas → Kesiapan Rapor** menampilkan hitungan yang sama untuk kelas wali sendiri, beserta **nama siswa** yang
+belum punya catatan, ketidakhadiran, nilai ekskul, kenaikan kelas, dan nilai per mapel. Ada tautan **Isi Sekarang** ke
+menu terkait dan tombol **Salin daftar untuk guru** untuk mengingatkan guru mapel.
+
+## Unggah Excel Ketidakhadiran
+
+Di **Wali Kelas → Ketidakhadiran**, tombol **Unduh Template** memberi berkas Excel berisi siswa kelas itu (beserta angka
+yang sudah ada). Isi kolom Sakit, Izin, Tanpa Keterangan, lalu **Unggah Excel**. Angka masuk ke tabel dulu (baris
+yang berubah ditandai) dan **belum tersimpan** sampai tombol Simpan ditekan. Rekap absensi lain juga bisa diunggah asal
+punya kolom NISN atau Nama dan kolom Sakit, Izin, Tanpa Keterangan (atau S, I, A). Baris yang tidak cocok, ganda, atau
+isiannya bukan angka dilewati dan disebutkan.
 
 ## Analisis Nilai
 

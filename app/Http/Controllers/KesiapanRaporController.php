@@ -20,7 +20,8 @@ use Maatwebsite\Excel\Facades\Excel;
  * - Catatan wali kelas / kokurikuler: catatan_wali (type) yang isinya tidak kosong.
  * - Ketidakhadiran: baris absensi ada (0 sakit/izin/alpa tetap dihitung terisi).
  * - Ekskul: hanya siswa yang terdaftar di rombel ekskul (jenis 51); dinilai bila ada nilai_ekstrakurikuler.
- * - Kokurikuler hanya diwajibkan bila sekolah sudah memakainya di semester ini; kenaikan kelas hanya di semester genap.
+ * - Kokurikuler hanya INFORMASI (tidak menentukan status), ditampilkan bila sekolah sudah memakainya di semester ini.
+ * - Kenaikan kelas hanya di semester genap.
  */
 class KesiapanRaporController extends Controller
 {
@@ -32,6 +33,24 @@ class KesiapanRaporController extends Controller
         }
 
         return response()->json($this->hitung());
+    }
+
+    /**
+     * GET api/kesiapan-rapor/walas — Wali Kelas: rombel reguler miliknya saja (guru_id dari akun yang login, bukan dari
+     * permintaan), ditambah nama siswa yang belum lengkap supaya wali tahu siapa / guru mana yang perlu diingatkan.
+     */
+    public function walas()
+    {
+        $guruId = request()->user()?->guru_id;
+        if (!$guruId) {
+            return response()->json(['message' => 'Akun ini tidak terhubung dengan data guru.'], 403);
+        }
+        $data = $this->hitung($guruId);
+        foreach ($data['rombel'] as &$r) {
+            $r['rincian'] = $this->rincianSiswa($r, $data['genap'], $data['pakai_kokurikuler']);
+        }
+
+        return response()->json($data);
     }
 
     /** GET api/kesiapan-rapor/unduh — Excel: sheet ringkasan per rombel + sheet mapel yang belum lengkap. */
@@ -50,7 +69,7 @@ class KesiapanRaporController extends Controller
             ['label' => 'Ketidakhadiran', 'lebar' => 14], ['label' => 'Ekskul', 'lebar' => 12],
         ];
         if ($data['pakai_kokurikuler']) {
-            $kolomRombel[] = ['label' => 'Kokurikuler', 'lebar' => 13];
+            $kolomRombel[] = ['label' => 'Kokurikuler (info)', 'lebar' => 16];
         }
         if ($data['genap']) {
             $kolomRombel[] = ['label' => 'Kenaikan', 'lebar' => 12];
@@ -98,7 +117,8 @@ class KesiapanRaporController extends Controller
         return Excel::download(new PenggunaWorkbook($lembar), 'kesiapan-rapor-'.$data['semester_id'].'.xlsx');
     }
 
-    private function hitung(): array
+    /** @param string|null $waliGuruId hanya rombel reguler yang wali kelasnya guru ini (halaman Wali Kelas) */
+    private function hitung(?string $waliGuruId = null): array
     {
         $semester = Semester::find(request()->semester_id) ?? Semester::where('periode_aktif', 1)->firstOrFail();
         $sekolahId = request()->user()->sekolah_id ?? request()->sekolah_id;
@@ -107,7 +127,9 @@ class KesiapanRaporController extends Controller
         $ikat = ['sekolah' => $sekolahId, 'semester' => $semesterId];
 
         $rombel = RombonganBelajar::with(['wali_kelas' => fn ($q) => $q->select('guru_id', 'nama', 'gelar_depan', 'gelar_belakang')])
-            ->where('sekolah_id', $sekolahId)->where('semester_id', $semesterId)->whereIn('jenis_rombel', [1, 16])->whereNull('deleted_at')
+            ->where('sekolah_id', $sekolahId)->where('semester_id', $semesterId)->whereNull('deleted_at')
+            ->when($waliGuruId, fn ($q) => $q->where('jenis_rombel', 1)->where('guru_id', $waliGuruId),
+                fn ($q) => $q->whereIn('jenis_rombel', [1, 16]))
             ->orderBy('jenis_rombel')->orderBy('tingkat')->orderBy('nama')
             ->get(['rombongan_belajar_id', 'nama', 'tingkat', 'jenis_rombel', 'guru_id', 'kunci_nilai']);
 
@@ -174,6 +196,8 @@ class KesiapanRaporController extends Controller
                 $agama = agama_dari_mapel($p->mata_pelajaran?->nama);
 
                 return [
+                    'pembelajaran_id' => $p->pembelajaran_id,
+                    'agama_id' => $agama,
                     'nama' => $p->nama_mata_pelajaran,
                     'guru' => PembelajaranRapor::guru($p),
                     'dinilai' => (int) ($dinilai[$p->pembelajaran_id] ?? 0),
@@ -208,8 +232,7 @@ class KesiapanRaporController extends Controller
             if ($mapel->count() > $lengkap) {
                 $kurang[] = ($mapel->count() - $lengkap).' mapel belum lengkap';
             }
-            foreach (['catatan' => 'catatan wali kelas', 'absensi' => 'ketidakhadiran', 'kokurikuler' => 'kokurikuler',
-                'kenaikan' => 'kenaikan kelas'] as $kunci => $label) {
+            foreach (['catatan' => 'catatan wali kelas', 'absensi' => 'ketidakhadiran', 'kenaikan' => 'kenaikan kelas'] as $kunci => $label) {
                 $k = $baris[$kunci];
                 if ($k !== null && $k['isi'] < $k['dari']) {
                     $kurang[] = ($k['dari'] - $k['isi']).' siswa belum ada '.$label;
@@ -241,6 +264,62 @@ class KesiapanRaporController extends Controller
             ],
             'rombel' => $hasil,
             'waktu' => now()->format('Y-m-d H:i:s'),
+        ];
+    }
+
+    /** Nama siswa yang belum lengkap di satu rombel (untuk halaman Wali Kelas). Aturannya sama dengan hitung(). */
+    private function rincianSiswa(array $r, bool $genap, bool $pakaiKokurikuler): array
+    {
+        $id = $r['rombongan_belajar_id'];
+        $siswa = collect(DB::select("select a.anggota_rombel_id, a.peserta_didik_id, pd.nama, pd.nisn, pd.agama_id,
+                exists (select 1 from catatan_wali c where c.anggota_rombel_id = a.anggota_rombel_id and c.type = 'catatan_walas'
+                    and c.deleted_at is null and coalesce(trim(c.uraian_deskripsi), '') <> '') as catatan,
+                exists (select 1 from catatan_wali c where c.anggota_rombel_id = a.anggota_rombel_id and c.type = 'kokurikuler'
+                    and c.deleted_at is null and coalesce(trim(c.uraian_deskripsi), '') <> '') as kokurikuler,
+                exists (select 1 from absensi x where x.anggota_rombel_id = a.anggota_rombel_id and x.deleted_at is null) as absensi,
+                exists (select 1 from kenaikan_kelas k where k.anggota_rombel_id = a.anggota_rombel_id and k.deleted_at is null) as kenaikan
+            from anggota_rombel a
+            join peserta_didik pd on pd.peserta_didik_id = a.peserta_didik_id and pd.deleted_at is null
+            where a.deleted_at is null and a.rombongan_belajar_id = ?
+            order by lower(pd.nama)", [$id]));
+        $nama = fn ($s) => ['nama' => $s->nama, 'nisn' => $s->nisn];
+        $belum = fn (string $kolom) => $siswa->reject(fn ($s) => $s->$kolom)->map($nama)->values();
+
+        // Siswa yang sudah punya nilai akhir per pembelajaran rombel ini.
+        $sudah = [];
+        foreach (DB::select("select na.pembelajaran_id, na.anggota_rombel_id from nilai_akhir na
+            join pembelajaran p on p.pembelajaran_id = na.pembelajaran_id and p.rombongan_belajar_id = ?
+            where na.deleted_at is null group by 1, 2", [$id]) as $n) {
+            $sudah[$n->pembelajaran_id][$n->anggota_rombel_id] = true;
+        }
+        $mapel = [];
+        foreach ($r['mapel'] as $m) {
+            if ($m['dinilai'] >= $m['target']) {
+                continue;
+            }
+            $mapel[$m['pembelajaran_id']] = $siswa
+                ->filter(fn ($s) => !$m['agama_id'] || (int) $s->agama_id === $m['agama_id'])
+                ->reject(fn ($s) => isset($sudah[$m['pembelajaran_id']][$s->anggota_rombel_id]))
+                ->map($nama)->values();
+        }
+
+        $ekskul = collect(DB::select("select pd.nama, pd.nisn, e.nama_ekskul from anggota_rombel a
+            join peserta_didik pd on pd.peserta_didik_id = a.peserta_didik_id and pd.deleted_at is null
+            join anggota_rombel ae on ae.peserta_didik_id = a.peserta_didik_id and ae.deleted_at is null
+            join rombongan_belajar re on re.rombongan_belajar_id = ae.rombongan_belajar_id and re.deleted_at is null
+                and re.jenis_rombel = 51 and re.semester_id = (select semester_id from rombongan_belajar where rombongan_belajar_id = ?)
+            join ekstrakurikuler e on e.rombongan_belajar_id = re.rombongan_belajar_id and e.deleted_at is null
+            where a.deleted_at is null and a.rombongan_belajar_id = ?
+              and not exists (select 1 from nilai_ekstrakurikuler n where n.anggota_rombel_id = ae.anggota_rombel_id and n.deleted_at is null)
+            order by e.nama_ekskul, lower(pd.nama)", [$id, $id]))->map(fn ($x) => ['nama' => $x->nama, 'nisn' => $x->nisn, 'ekskul' => $x->nama_ekskul]);
+
+        return [
+            'catatan' => $belum('catatan'),
+            'absensi' => $belum('absensi'),
+            'kenaikan' => $genap ? $belum('kenaikan') : null,
+            'kokurikuler' => $pakaiKokurikuler ? $belum('kokurikuler') : null,
+            'ekskul' => $ekskul,
+            'mapel' => $mapel,
         ];
     }
 

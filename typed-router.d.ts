@@ -87,6 +87,7 @@ declare module 'vue-router/auto-routes' {
     'walas-catatan-walas': RouteRecordInfo<'walas-catatan-walas', '/walas/catatan-walas', Record<never, never>, Record<never, never>>,
     'walas-cetak-rapor': RouteRecordInfo<'walas-cetak-rapor', '/walas/cetak-rapor', Record<never, never>, Record<never, never>>,
     'walas-kenaikan-kelas': RouteRecordInfo<'walas-kenaikan-kelas', '/walas/kenaikan-kelas', Record<never, never>, Record<never, never>>,
+    'walas-kesiapan-rapor': RouteRecordInfo<'walas-kesiapan-rapor', '/walas/kesiapan-rapor', Record<never, never>, Record<never, never>>,
     'walas-ketidakhadiran': RouteRecordInfo<'walas-ketidakhadiran', '/walas/ketidakhadiran', Record<never, never>, Record<never, never>>,
     'walas-kokurikuler': RouteRecordInfo<'walas-kokurikuler', '/walas/kokurikuler', Record<never, never>, Record<never, never>>,
     'walas-nilai-ekstrakurikuler': RouteRecordInfo<'walas-nilai-ekstrakurikuler', '/walas/nilai-ekstrakurikuler', Record<never, never>, Record<never, never>>,
