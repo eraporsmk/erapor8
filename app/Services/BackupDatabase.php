@@ -96,6 +96,52 @@ class BackupDatabase
         }
     }
 
+    /** Awalan nama berkas yang diunggah lewat Pengaturan → Backup/Restore. */
+    public const AWALAN_UNGGAHAN = 'unggah-';
+
+    /**
+     * Berkas backup di folder backup, terbaru (waktu berkas) di atas.
+     * @return array<int, array{nama: string, path: string, ukuran: int, waktu: int, asal: string}>
+     */
+    public function daftar(): array
+    {
+        $asal = $this->asal();
+        $daftar = [];
+        foreach (glob($this->folder().DIRECTORY_SEPARATOR.'*.zip') ?: [] as $f) {
+            $nama = basename($f);
+            $daftar[] = [
+                'nama' => $nama,
+                'path' => $f,
+                'ukuran' => filesize($f),
+                'waktu' => filemtime($f),
+                'asal' => $asal[$nama] ?? (str_starts_with($nama, self::AWALAN_UNGGAHAN) ? 'Unggahan' : 'Backup manual'),
+            ];
+        }
+        usort($daftar, fn ($a, $b) => [$b['waktu'], $b['nama']] <=> [$a['waktu'], $a['nama']]);
+
+        return $daftar;
+    }
+
+    /**
+     * Asal berkas backup menurut storage/logs/update.log: [nama.zip => keterangan].
+     * app:update mencatat "STATUS | ... | backup: NAMA.zip"; restore mencatat backup "sebelum restore".
+     */
+    public function asal(): array
+    {
+        $log = storage_path('logs/update.log');
+        if (!is_file($log)) {
+            return [];
+        }
+        $asal = [];
+        foreach (file($log, FILE_IGNORE_NEW_LINES) ?: [] as $baris) {
+            if (preg_match('/^\[[^\]]+\] ([^|]+?) \|.*backup: ([^\s|]+\.zip)/', $baris, $m)) {
+                $asal[$m[2]] = str_contains($m[1], 'RESTORE') ? 'Sebelum restore' : 'Sebelum app:update';
+            }
+        }
+
+        return $asal;
+    }
+
     /** ZIP harus terbaca dan berisi minimal satu berkas .sql yang tidak kosong. */
     private function periksa(string $berkas): void
     {

@@ -108,10 +108,51 @@ lalu ulangi `php artisan app:update`.
 
 ### Jangan jalankan perintah ini di e-Rapor yang sudah berisi data
 
-`php artisan db:seed`, `php artisan migrate:fresh`, `php artisan migrate:refresh`, `php artisan db:wipe`,
-`php artisan app:restore` (mengganti seluruh database dengan backup terakhir).
-Perintah tersebut hanya untuk instalasi baru / pemulihan dan bisa mengosongkan database. `db:seed` dan
-`app:install` kini menolak berjalan bila database sudah berisi data sekolah.
+`php artisan db:seed`, `php artisan migrate:fresh`, `php artisan migrate:refresh`, `php artisan db:wipe`.
+Perintah tersebut hanya untuk instalasi baru dan bisa mengosongkan database. `db:seed` dan `app:install` kini menolak
+berjalan bila database sudah berisi data sekolah. Untuk mengembalikan database dari backup, pakai **Restore** di bawah.
+
+---
+
+## Restore (mengembalikan database dari backup)
+
+Restore **mengganti seluruh isi database** dengan isi berkas backup. Data yang diinput setelah tanggal backup itu
+hilang, jadi pastikan berkasnya benar.
+
+### Lewat halaman (disarankan)
+
+1. Login sebagai Admin, buka **Pengaturan → Backup/Restore Database**.
+2. Pilih berkas:
+   - dari **daftar backup** (kolom *Asal*: Backup manual, Sebelum app:update, Sebelum restore, Unggahan), atau
+   - **unggah** berkas `.zip` sendiri. Berkas langsung diperiksa; berkas yang bukan backup e-Rapor ditolak.
+3. Klik **Restore**. Jendela restore menampilkan isi berkas (jumlah tabel & data, tanggal dibuat) dan **kapan backup
+   terakhir database sekarang dibuat**. Biarkan **"Backup database sekarang dulu"** tetap dicentang.
+4. Ketik `RESTORE`, lalu klik **Restore Sekarang**. Progres tampil per tahap: Periksa berkas → Backup dulu → Ganti
+   isi database → Penyesuaian versi.
+5. Selesai: semua pengguna harus **login ulang**.
+
+Pengaman:
+- Berkas diperiksa dulu tanpa menyentuh database (ZIP utuh, berisi dump e-Rapor, tidak ada perintah berbahaya).
+- Database sekarang dibackup dulu (asal **Sebelum restore** di daftar), jadi restore bisa dibatalkan dengan me-restore
+  berkas itu.
+- Penggantian isi database berjalan dalam **satu transaksi**: bila gagal di tengah jalan (berkas rusak, server mati,
+  listrik padam), PostgreSQL membatalkan semuanya dan **database tetap seperti sebelum restore**.
+- Selama restore aplikasi dalam mode pemeliharaan, sehingga tidak ada input nilai yang terpotong.
+- Berkas yang lebih besar dari batas unggah server (tertera di halaman) bisa disalin langsung ke folder
+  `C:\eRaporSMK\dataweb\storage\app\private\e-rapor-smk\`, lalu muat ulang halaman.
+
+### Lewat CMD
+
+```
+cd C:\eRaporSMK\dataweb
+php artisan app:restore-backup
+```
+
+Pilih nomor berkas, lalu ketik `yes`. Pengamannya sama dengan restore lewat halaman. `php artisan app:restore` langsung
+memakai backup **terbaru** (menurut waktu).
+
+Bila restore terhenti dan e-Rapor tertahan di "sedang pemeliharaan", jalankan `php artisan up`. Database tidak berubah
+bila restore terhenti sebelum selesai.
 
 ---
 

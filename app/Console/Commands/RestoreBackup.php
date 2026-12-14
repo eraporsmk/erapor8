@@ -4,17 +4,15 @@ namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
 use App\Services\BackupDatabase;
+use App\Services\RestoreDatabase;
 use Throwable;
 
 /**
- * Perintah restore baru (app:restore lama tetap ada dan tidak diubah), terutama untuk memulihkan berkas ZIP hasil
- * backup otomatis `php artisan app:update`.
+ * Restore database dari berkas ZIP di folder backup (daftar yang sama dengan Pengaturan → Backup/Restore, termasuk
+ * berkas yang diunggah di sana dan backup otomatis `app:update`).
  *
- * Memulihkan database dari berkas backup (ZIP di storage/app/private/{nama-aplikasi}, yaitu daftar di Pengaturan >
- * Backup/Restore, termasuk berkas yang diunggah di sana).
- *
- * Pengaman: berkas DIPILIH sendiri dari daftar (bukan ditebak "yang terakhir"), konfirmasi bawaan "tidak", dan
- * database yang sekarang DIBACKUP dulu supaya salah pilih berkas masih bisa dikembalikan.
+ * Pengaman (App\Services\RestoreDatabase): berkas diperiksa dulu tanpa menyentuh database, database sekarang dibackup,
+ * penggantian isi berjalan dalam SATU transaksi — gagal di tengah jalan = dibatalkan, database tidak berubah.
  */
 class RestoreBackup extends Command
 {
@@ -22,41 +20,46 @@ class RestoreBackup extends Command
         {berkas? : Nama berkas backup (.zip). Kosongkan untuk memilih dari daftar}
         {--db-lewat : Jangan backup database yang sekarang sebelum restore (tidak disarankan)}';
 
-    protected $description = 'Restore database dari berkas ZIP hasil backup app:update (atau backup lain, pilih dari daftar). Database sekarang dibackup dulu. Opsi: --db-lewat';
+    protected $description = 'Restore database dari berkas ZIP backup (pilih dari daftar). Database sekarang dibackup dulu; gagal = dibatalkan otomatis. Opsi: --db-lewat';
 
     protected $help = <<<'TXT'
-Untuk mengembalikan database dari berkas ZIP yang dibuat otomatis oleh
-`php artisan app:update` (backup sebelum update). Di daftar pilihan berkas itu
-diberi tanda "backup sebelum app:update".
-
-Bisa juga memulihkan backup lain di folder yang sama: tombol Backup di
-Pengaturan > Backup/Restore, berkas yang diunggah di menu itu, dan backup
-"sebelum restore" yang dibuat perintah ini.
+Memulihkan database dari berkas ZIP di folder backup: backup otomatis
+`php artisan app:update`, tombol Backup di Pengaturan > Backup/Restore, berkas
+yang diunggah di menu itu, dan backup "sebelum restore".
 Folder: storage/app/private/<nama-aplikasi>/
 
   php artisan app:restore-backup              Pilih berkas dari daftar
   php artisan app:restore-backup NAMA.zip     Langsung berkas tertentu
   php artisan app:restore-backup --db-lewat   Tanpa backup database sekarang
 
+Urutan: periksa berkas -> backup database sekarang -> ganti isi database dalam
+satu transaksi (gagal = dibatalkan, database tidak berubah) -> app:update.
 SELURUH isi database diganti dengan isi berkas backup. Data yang dibuat setelah
 backup itu hilang, kecuali dari backup "sebelum restore" yang dibuat otomatis.
+
+Restore juga bisa dari halaman Pengaturan > Backup/Restore (tombol Restore).
 TXT;
 
-    public function handle()
+    public function handle(BackupDatabase $backup, RestoreDatabase $restore)
     {
-        $layanan = app(BackupDatabase::class);
-        $folder = $layanan->folder();
-        $daftar = collect(glob($folder.DIRECTORY_SEPARATOR.'*.zip') ?: [])
-            ->sortByDesc(fn ($f) => filemtime($f))
-            ->values();
-        if ($daftar->isEmpty()) {
-            $this->error('Tidak ada berkas backup (.zip) di '.$folder);
+        $daftar = $backup->daftar();
+        if (!$daftar) {
+            $this->error('Tidak ada berkas backup (.zip) di '.$backup->folder());
             $this->line('Salin/unggah berkas backup ke folder itu (atau lewat Pengaturan > Backup/Restore), lalu ulangi.');
             return self::FAILURE;
         }
 
-        $berkas = $this->pilihBerkas($daftar->all(), $folder);
+        $berkas = $this->pilihBerkas($daftar, $backup->folder());
         if (!$berkas) {
+            return self::FAILURE;
+        }
+
+        $this->info('Memeriksa berkas '.basename($berkas).' ...');
+        try {
+            $info = $restore->periksa($berkas);
+        } catch (Throwable $e) {
+            $this->error('Berkas tidak bisa dipakai: '.$e->getMessage());
+            $this->line('Database TIDAK diubah.');
             return self::FAILURE;
         }
 
@@ -65,53 +68,51 @@ TXT;
         $this->line('<fg=white;bg=red;options=bold> PERHATIAN: SELURUH DATABASE AKAN DIGANTI </>');
         $this->line('<fg=red>'.str_repeat('=', 66).'</>');
         $this->line(' Database : '.config('database.connections.'.config('database.default').'.database'));
-        $this->line(' Diganti  : '.basename($berkas).' ('.$this->ukuran(filesize($berkas)).', '.date('d-m-Y H:i', filemtime($berkas)).')');
+        $this->line(' Diganti  : '.$info['nama'].' ('.$this->ukuran($info['ukuran_zip']).')');
+        $this->line(' Isi      : '.$info['tabel'].' tabel, '.number_format($info['baris'], 0, ',', '.').' baris data, dibuat '.$info['dibuat'].' ('.$info['pembuat'].')');
         $this->line(' Data yang dibuat SETELAH backup itu akan hilang.');
-        if (!$this->option('db-lewat')) {
-            $this->line(' Database sekarang DIBACKUP dulu, supaya masih bisa dikembalikan.');
-        }
+        $this->line($this->option('db-lewat')
+            ? ' <fg=yellow>Database sekarang TIDAK dibackup (--db-lewat).</>'
+            : ' Database sekarang DIBACKUP dulu, supaya masih bisa dikembalikan.');
+        $this->line(' Gagal di tengah jalan = dibatalkan otomatis, database tidak berubah.');
         $this->line('<fg=red>'.str_repeat('=', 66).'</>');
         if (!$this->confirm('Ketik "yes" untuk melanjutkan restore', false)) {
             $this->info('Restore dibatalkan, database tidak diubah.');
             return self::SUCCESS;
         }
 
-        if (!$this->option('db-lewat')) {
-            $this->info('Membackup database sekarang (sebelum restore), mohon tunggu ...');
-            try {
-                $cadangan = $layanan->jalankan();
-                $this->line('  OK: '.$cadangan['berkas']);
-                @file_put_contents(storage_path('logs/update.log'), sprintf("[%s] SEBELUM RESTORE | %s | backup: %s\n",
-                    now()->format('Y-m-d H:i:s'), 'akan dipulihkan dari '.basename($berkas), basename($cadangan['berkas'])), FILE_APPEND);
-            } catch (Throwable $e) {
-                $this->error('Backup database sekarang GAGAL, restore dibatalkan (database tidak diubah):');
-                $this->line($e->getMessage());
-                $this->line('Bila tetap ingin restore tanpa backup: php artisan app:restore-backup --db-lewat');
-                return self::FAILURE;
-            }
-        }
-
-        $this->info('Memulihkan database dari '.basename($berkas).' ...');
-        $kode = $this->call('backup:restore', [
-            '--backup' => basename($folder).'/'.basename($berkas),
-            '--reset' => true,
-            '--no-interaction' => true,
-        ]);
-        if ($kode !== self::SUCCESS) {
-            $this->error('Restore GAGAL (kode '.$kode.'). Lihat pesan di atas.');
-            if (isset($cadangan)) {
-                $this->line('Database sebelum restore tersimpan di: '.$cadangan['berkas']);
-                $this->line('Kembalikan dengan: php artisan app:restore-backup '.basename($cadangan['berkas']).' --db-lewat');
+        $tahapTerakhir = null;
+        $persenTerakhir = -1;
+        try {
+            $hasil = $restore->jalankan($berkas, !$this->option('db-lewat'), function (string $tahap, int $persen, string $pesan) use (&$tahapTerakhir, &$persenTerakhir) {
+                // Pembaruan persentase ("... 42%") cukup sesekali; pesan tahap selalu ditampilkan.
+                if ($tahap === $tahapTerakhir && preg_match('/\.\.\. \d+%/', $pesan) && intdiv($persen, 6) === intdiv($persenTerakhir, 6)) {
+                    return;
+                }
+                $tahapTerakhir = $tahap;
+                $persenTerakhir = $persen;
+                $this->line(sprintf('  [%3d%%] %s', $persen, $pesan));
+            });
+        } catch (Throwable $e) {
+            $this->newLine();
+            $this->error('RESTORE GAGAL');
+            foreach (explode("\n", $e->getMessage()) as $baris) {
+                $this->line('  '.$baris);
             }
             return self::FAILURE;
         }
 
-        // Data baru saja dipulihkan DARI berkas backup, jadi tidak perlu dibackup lagi sebelum update.
-        $this->info('Menyesuaikan database hasil restore dengan versi aplikasi ...');
-        $this->call('app:update', ['--db-lewat' => true]);
-        if (isset($cadangan)) {
-            $this->line('Catatan: database sebelum restore tersimpan di '.$cadangan['berkas']);
+        $this->newLine();
+        $this->info('RESTORE BERHASIL dalam '.$hasil['durasi'].' detik.');
+        if (!$hasil['update_ok']) {
+            $this->warn('Penyesuaian versi belum berhasil: '.$hasil['update_pesan']);
         }
+        if ($hasil['cadangan']) {
+            $this->line('Database sebelum restore tersimpan di: '.basename($hasil['cadangan']));
+            $this->line('Kembalikan dengan: php artisan app:restore-backup '.basename($hasil['cadangan']).' --db-lewat');
+        }
+        $this->line('Semua pengguna perlu login ulang.');
+
         return self::SUCCESS;
     }
 
@@ -126,35 +127,14 @@ TXT;
             }
             return $berkas;
         }
-        $asal = $this->asalBackup();
         $pilihan = [];
         foreach (array_slice($daftar, 0, 15) as $i => $f) {
-            $pilihan[$i + 1] = basename($f).'  ('.date('d-m-Y H:i', filemtime($f)).', '.$this->ukuran(filesize($f)).')'
-                .(isset($asal[basename($f)]) ? '  <- '.$asal[basename($f)] : '');
+            $pilihan[$i + 1] = $f['nama'].'  ('.date('d-m-Y H:i', $f['waktu']).', '.$this->ukuran($f['ukuran']).')  <- '.$f['asal'];
         }
         $dipilih = $this->choice('Pilih berkas backup yang akan dipulihkan (terbaru di atas)', $pilihan, 1);
         $nomor = array_search($dipilih, $pilihan, true);
 
-        return $nomor === false ? null : $daftar[$nomor - 1];
-    }
-
-    /**
-     * Asal berkas backup menurut storage/logs/update.log: [nama.zip => keterangan].
-     * app:update mencatat "backup: NAMA.zip", perintah ini mencatat backup "sebelum restore".
-     */
-    private function asalBackup(): array
-    {
-        $log = storage_path('logs/update.log');
-        if (!is_file($log)) {
-            return [];
-        }
-        $asal = [];
-        foreach (file($log, FILE_IGNORE_NEW_LINES) ?: [] as $baris) {
-            if (preg_match('/\] (\S+(?: \S+)?) \|.*backup: ([^\s|]+\.zip)/', $baris, $m)) {
-                $asal[$m[2]] = $m[1] === 'SEBELUM RESTORE' ? 'backup sebelum restore' : 'backup sebelum app:update';
-            }
-        }
-        return $asal;
+        return $nomor === false ? null : $daftar[$nomor - 1]['path'];
     }
 
     private function ukuran(int $byte): string

@@ -40,7 +40,8 @@ class Update extends Command
 {
     protected $signature = 'app:update
         {--uji : Coba update TANPA menyimpan: semua langkah dijalankan lalu dibatalkan (database tidak berubah)}
-        {--db-lewat : Update TANPA backup database (tidak disarankan; tetap dilindungi rollback)}';
+        {--db-lewat : Update TANPA backup database (tidak disarankan; tetap dilindungi rollback)}
+        {--paksa : Jalankan migrasi tanpa pertanyaan di APP_ENV=production (dipakai restore lewat web)}';
 
     protected $description = 'Update e-Rapor dengan aman: backup database otomatis, rollback bila gagal. Opsi: --uji (coba tanpa menyimpan), --db-lewat (tanpa backup)';
 
@@ -268,7 +269,8 @@ TXT;
             $this->langkah = 'Migrasi (struktur) database';
             // Seperti versi resmi: tanpa --force. Di APP_ENV=production migrate bertanya "Are you sure?"; dijawab No
             // → kode keluar bukan 0 → seluruh update dibatalkan (rollback), tidak lagi terlewat diam-diam.
-            $this->jalankan('migrate');
+            // --paksa: dipanggil restore lewat web (sudah dikonfirmasi admin, tidak ada terminal untuk menjawab).
+            $this->jalankan('migrate', $this->option('paksa') ? ['--force' => true] : []);
 
             $this->langkah('5', 'Data referensi, versi & cek data');
             $this->langkah = 'Data referensi & versi';

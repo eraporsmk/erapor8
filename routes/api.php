@@ -36,6 +36,9 @@ Route::group(['prefix' => 'sinkronisasi'], function () {
     Route::post('/synchronizer', [SinkronisasiController::class, 'synchronizer'])->middleware('auth.apikey');
     Route::post('/register', [SinkronisasiController::class, 'register']);
 });
+// Progres restore database: tanpa login & tanpa database (selama restore tabel token ikut diganti), id acak 32 karakter.
+// Dikecualikan dari mode pemeliharaan di bootstrap/app.php.
+Route::get('restore-status/{id}', [SettingController::class, 'status_restore'])->where('id', '[a-f0-9]{32}');
 Route::group(['middleware' => 'auth:sanctum'], function () {
     Route::group(['prefix' => 'dashboard'], function () {
         Route::get('/', [DashboardController::class, 'index']);
@@ -80,6 +83,8 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::post('/proses-backup', [SettingController::class, 'proses_backup']);
         Route::get('/unduh-backup/{file}', [SettingController::class, 'unduh_backup']);
         Route::post('/upload-restore', [SettingController::class, 'upload_restore']);
+        Route::post('/periksa-restore', [SettingController::class, 'periksa_restore']);
+        Route::post('/proses-restore', [SettingController::class, 'proses_restore']);
         Route::post('/hapus-file', [SettingController::class, 'hapus_file']);
         Route::post('/status-penilaian', [SettingController::class, 'status_penilaian']);
     });

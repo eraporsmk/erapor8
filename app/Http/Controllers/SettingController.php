@@ -13,6 +13,7 @@ use App\Models\AnggotaRombel;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Services\DumpPostgres;
 use App\Services\BackupDatabase;
+use App\Services\RestoreDatabase;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Http\Request;
@@ -50,24 +51,33 @@ class SettingController extends Controller
             if(!Storage::disk('local')->exists($this->folder)){
                 Storage::disk('local')->makeDirectory($this->folder, 0777, true, true);
             }
-            $files = File::allFiles(storage_path('app/private/'.$this->folder));
+            // Terbaru di atas, dengan asal berkas (sebelum app:update / sebelum restore / unggahan / manual).
             $array = [];
-            foreach($files as $file){
+            foreach(app(BackupDatabase::class)->daftar() as $file){
                 $array[] = [
-                    'fileName' => $this->folder.'/'.$file->getFilename(),
-                    'fileSize' => $this->bytesToMB($file->getSize()),
-                    'fileDate' => date('Y-m-d H:i:s', $file->getMTime()),
+                    'fileName' => $this->folder.'/'.$file['nama'],
+                    'nama' => $file['nama'],
+                    'asal' => $file['asal'],
+                    'fileSize' => $this->bytesToMB($file['ukuran']),
+                    'fileDate' => date('Y-m-d H:i:s', $file['waktu']),
+                    'waktu' => $file['waktu'],
                 ];
             }
+            // Backup terakhir dari database INI (bukan berkas unggahan), untuk peringatan sebelum restore.
+            $terakhir = collect($array)->first(fn ($f) => $f['asal'] !== 'Unggahan');
             $data = [
                 'files' => $array,
                 'path' => base_path(),
                 'folder' => $this->folder,
                 'db' => [
                     'driver' => config('database.default'),
+                    'database' => config('database.connections.'.config('database.default').'.database'),
                     'host' => config('database.connections.'.config('database.default').'.host'),
                     'username' => config('database.connections.'.config('database.default').'.username'),
-                ]
+                ],
+                'backupTerakhir' => $terakhir,
+                'sekarang' => time(),
+                'batasUnggah' => $this->batasUnggah(),
             ];
         } else {
             $sekolah = Sekolah::with(['kepala_sekolah' => function($query){
@@ -1049,27 +1059,205 @@ class SettingController extends Controller
             ]);
         }
     }
+    /**
+     * Unggah berkas backup (.zip) ke folder backup lalu PERIKSA isinya (tanpa menyentuh database). Berkas yang tidak
+     * layak langsung dihapus dan alasannya dikembalikan. Dulu berkas hanya disimpan dengan nama acak, tanpa respons.
+     */
     public function upload_restore(){
+        if($tolak = $this->bukanAdminBackup()){
+            return $tolak;
+        }
+        $batas = $this->batasUnggah();
+        // Sebut penyebab gagal unggah yang sebenarnya (bukan selalu "terlalu besar").
+        $unggahan = request()->file('zip_file');
+        if($unggahan && !$unggahan->isValid()){
+            $pesan = match ($unggahan->getError()) {
+                UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'Ukuran berkas melebihi batas unggah server ('.$this->bytesToMB($batas).' MB).',
+                UPLOAD_ERR_PARTIAL => 'Unggahan terputus di tengah jalan. Coba unggah ulang.',
+                UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE => 'Server tidak bisa menyimpan berkas unggahan (folder sementara PHP / upload_tmp_dir tidak bisa ditulis).',
+                default => 'Berkas gagal diunggah: '.$unggahan->getErrorMessage(),
+            };
+            return response()->json(['message' => $pesan, 'errors' => ['zip_file' => [$pesan]]], 422);
+        }
+        request()->validate(
+            [
+                'zip_file' => 'required|file|mimes:zip',
+            ],
+            [
+                'zip_file.required' => 'Berkas belum dipilih, atau ukurannya melebihi batas unggah server ('.$this->bytesToMB($batas).' MB).',
+                'zip_file.file' => 'Berkas gagal diunggah. Ukuran maksimal '.$this->bytesToMB($batas).' MB.',
+                'zip_file.uploaded' => 'Berkas gagal diunggah. Ukuran maksimal '.$this->bytesToMB($batas).' MB.',
+                'zip_file.mimes' => 'Berkas Database harus berekstensi .ZIP',
+            ]
+        );
+        $asli = pathinfo(request()->file('zip_file')->getClientOriginalName(), PATHINFO_FILENAME);
+        $nama = BackupDatabase::AWALAN_UNGGAHAN.now()->format('Y-m-d-H-i-s').'-'.(Str::limit(Str::slug($asli), 60, '') ?: 'backup').'.zip';
+        $path = request()->file('zip_file')->storeAs($this->folder, $nama, 'local');
+        try {
+            $info = app(RestoreDatabase::class)->periksa(Storage::disk('local')->path($path));
+        } catch (\Throwable $e) {
+            Storage::disk('local')->delete($path);
+            return response()->json([
+                'message' => $e->getMessage(),
+                'errors' => ['zip_file' => [$e->getMessage()]],
+            ], 422);
+        }
+        Log::info('Unggah berkas restore database', ['admin' => request()->user()->email, 'berkas' => $nama]);
+        return response()->json([
+            'color' => 'success',
+            'title' => 'Berhasil!',
+            'text' => 'Berkas diunggah dan diperiksa: layak dipulihkan.',
+            'info' => $info + ['fileName' => $this->folder.'/'.$nama],
+        ]);
+    }
+    /** POST api/setting/periksa-restore — ringkasan isi berkas backup sebelum restore (tanpa menyentuh database). */
+    public function periksa_restore(){
+        if($tolak = $this->bukanAdminBackup()){
+            return $tolak;
+        }
+        if(!$path = $this->berkasBackup(request()->berkas)){
+            return response()->json(['message' => 'Berkas backup tidak ditemukan.'], 404);
+        }
+        try {
+            return response()->json(['info' => app(RestoreDatabase::class)->periksa(Storage::disk('local')->path($path))]);
+        } catch (\Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+    /**
+     * POST api/setting/proses-restore — restore database dari berkas di folder backup (Admin).
+     * Progres ditulis ke storage/app/restore-status/{id}.json dan dibaca browser lewat GET api/restore-status/{id}
+     * (tanpa login: selama restore tabel token ikut diganti). Penggantian isi berjalan dalam satu transaksi; gagal =
+     * dibatalkan otomatis (lihat App\Services\RestoreDatabase). Proses tetap berjalan walau browser ditutup.
+     */
+    public function proses_restore(){
         if($tolak = $this->bukanAdminBackup()){
             return $tolak;
         }
         request()->validate(
             [
-                'zip_file' => 'required|mimes:zip',
+                'id' => ['required', 'regex:/^[a-f0-9]{32}$/'],
+                'berkas' => 'required|string',
+                'konfirmasi' => 'required|in:RESTORE',
+                'backup_dulu' => 'boolean',
             ],
             [
-                'zip_file.required' => 'Berkas Database tidak boleh kosong.',
-                'zip_file.mimes' => 'Berkas Database harus berekstensi .ZIP',
+                'konfirmasi.required' => 'Ketik RESTORE untuk melanjutkan.',
+                'konfirmasi.in' => 'Ketik RESTORE (huruf besar) untuk melanjutkan.',
             ]
         );
-        $file = request()->zip_file->store($this->folder, 'local');
-    }
-    public function proses_restore($file){
-        $options = [
-            '--backup' => $file,
-            '--quiet' => true,
+        if(!$path = $this->berkasBackup(request()->berkas)){
+            return response()->json(['message' => 'Berkas backup tidak ditemukan.'], 404);
+        }
+        $berkasStatus = $this->berkasStatusRestore(request()->id);
+        if(is_file($berkasStatus)){
+            return response()->json(['message' => 'ID restore sudah dipakai, muat ulang halaman.'], 422);
+        }
+        // Status lama (lebih dari 7 hari) dibersihkan.
+        foreach(glob(dirname($berkasStatus).'/*.json') ?: [] as $lama){
+            if(filemtime($lama) < time() - 7 * 86400){
+                @unlink($lama);
+            }
+        }
+        ignore_user_abort(true);
+        set_time_limit(0);
+        $backupDulu = request()->boolean('backup_dulu', true);
+        $status = [
+            'id' => request()->id,
+            'status' => 'berjalan',
+            'tahap' => 'mulai',
+            'persen' => 0,
+            'pesan' => 'Memulai restore ...',
+            'langkah' => [],
+            'berkas' => basename($path),
+            'backup_dulu' => $backupDulu,
+            'cadangan' => null,
+            'peringatan' => null,
+            'mulai' => time(),
+            'diperbarui' => time(),
         ];
-        Artisan::call('backup:restore', $options);
+        $tulis = function (array $ubah) use (&$status, $berkasStatus) {
+            $status = array_merge($status, $ubah, ['diperbarui' => time()]);
+            @file_put_contents($berkasStatus, json_encode($status), LOCK_EX);
+        };
+        $tulis([]);
+        Log::warning('Restore database lewat web dimulai', ['admin' => request()->user()->email, 'berkas' => basename($path), 'backup_dulu' => $backupDulu]);
+        $restore = app(RestoreDatabase::class);
+        try {
+            $hasil = $restore->jalankan(Storage::disk('local')->path($path), $backupDulu, function (string $tahap, int $persen, string $pesan) use (&$status, $tulis, $restore) {
+                $langkah = $status['langkah'];
+                // Riwayat: setiap pesan, kecuali pembaruan persentase yang berulang.
+                if(!preg_match('/\.\.\. \d+%/', $pesan)){
+                    $langkah[] = ['waktu' => date('H:i:s'), 'teks' => $pesan];
+                }
+                $tulis(['tahap' => $tahap, 'persen' => $persen, 'pesan' => $pesan, 'langkah' => array_slice($langkah, -30), 'cadangan' => $restore->cadangan ? basename($restore->cadangan) : null]);
+            });
+            $tulis([
+                'status' => 'berhasil',
+                'tahap' => 'selesai',
+                'persen' => 100,
+                'pesan' => 'Restore berhasil dalam '.$hasil['durasi'].' detik. Semua pengguna perlu login ulang.',
+                'cadangan' => $hasil['cadangan'] ? basename($hasil['cadangan']) : null,
+                'peringatan' => $hasil['update_ok'] ? null : $hasil['update_pesan'],
+            ]);
+        } catch (\Throwable $e) {
+            $tulis([
+                'status' => 'gagal',
+                'pesan' => $e->getMessage(),
+                'cadangan' => $restore->cadangan ? basename($restore->cadangan) : null,
+            ]);
+            Log::error('Restore database lewat web gagal', ['berkas' => basename($path), 'error' => $e->getMessage()]);
+        }
+        return response()->json($status);
+    }
+    /** GET api/restore-status/{id} — progres restore (tanpa login & tanpa database; id acak 32 karakter). */
+    public function status_restore($id){
+        if(!preg_match('/^[a-f0-9]{32}$/', $id) || !is_file($berkas = $this->berkasStatusRestore($id))){
+            return response()->json(['message' => 'Status restore tidak ditemukan.'], 404);
+        }
+        $status = json_decode((string) @file_get_contents($berkas), true) ?: [];
+        // Masih "berjalan" tetapi kunci restore bebas = prosesnya sudah mati (server dimatikan / proses dihentikan).
+        // Kunci berkas dilepas sistem operasi saat proses mati, jadi tidak perlu menunggu lama.
+        $kunciBebas = false;
+        if(($status['status'] ?? '') === 'berjalan' && time() - ($status['diperbarui'] ?? 0) > 15
+            && ($h = @fopen(storage_path('app/restore.lock'), 'c'))){
+            if(flock($h, LOCK_EX | LOCK_NB)){
+                $kunciBebas = true;
+                flock($h, LOCK_UN);
+            }
+            fclose($h);
+        }
+        if(($status['status'] ?? '') === 'berjalan' && ($kunciBebas || time() - ($status['diperbarui'] ?? 0) > 1800)){
+            $status['status'] = 'terhenti';
+            $status['pesan'] = 'Proses restore terhenti di tengah jalan (server dimatikan / proses dihentikan). '
+                .'Bila terhenti saat mengganti isi database, PostgreSQL membatalkannya otomatis sehingga database tidak berubah. '
+                .'Bila aplikasi masih "sedang pemeliharaan", jalankan: php artisan up';
+        }
+        return response()->json($status);
+    }
+    private function berkasStatusRestore(string $id): string
+    {
+        $folder = storage_path('app/restore-status');
+        if(!is_dir($folder)){
+            @mkdir($folder, 0775, true);
+        }
+        return $folder.DIRECTORY_SEPARATOR.$id.'.json';
+    }
+    /** Batas ukuran unggah server (byte): terkecil dari upload_max_filesize dan post_max_size. */
+    private function batasUnggah(): int
+    {
+        $byte = function ($nilai) {
+            $nilai = trim((string) $nilai);
+            $angka = (float) $nilai;
+            return (int) match (strtolower(substr($nilai, -1))) {
+                'g' => $angka * 1073741824,
+                'm' => $angka * 1048576,
+                'k' => $angka * 1024,
+                default => $angka,
+            };
+        };
+        $batas = array_filter([$byte(ini_get('upload_max_filesize')), $byte(ini_get('post_max_size'))]);
+        return $batas ? min($batas) : 0;
     }
     /**
      * Berkas backup database berisi SELURUH data sekolah (termasuk hash password). Semua jalur backup kini hanya

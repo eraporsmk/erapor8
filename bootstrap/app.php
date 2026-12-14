@@ -17,6 +17,8 @@ return Application::configure(basePath: dirname(__DIR__))
             ApiKeyMiddleware::class,
         ]);
         $middleware->remove([\Illuminate\Foundation\Http\Middleware\TrimStrings::class]);
+        // Selama restore database aplikasi dalam mode pemeliharaan; status progres restore tetap bisa dibaca.
+        $middleware->preventRequestsDuringMaintenance(except: ['api/restore-status/*']);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         //

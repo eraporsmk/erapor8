@@ -137,6 +137,19 @@ php artisan app:update --db-lewat  # tanpa backup (tidak disarankan)
 php artisan app:update --help      # penjelasan lengkap
 ```
 
+## Restore Database
+
+Dari **Pengaturan → Backup/Restore Database**: pilih berkas dari daftar atau unggah `.zip`, klik **Restore**, ketik
+`RESTORE`. Atau lewat terminal:
+
+```bash
+php artisan app:restore-backup     # pilih berkas dari daftar
+```
+
+Berkas diperiksa dulu, database sekarang dibackup dulu, dan penggantian isi berjalan dalam satu transaksi: gagal di
+tengah jalan (termasuk server mati) = dibatalkan, database tetap seperti semula. Langkah lengkap ada di
+`PANDUAN-UPDATE-WINDOWS.md`.
+
 ## Edit file .env untuk menampilkan foto profile
 
 ```APP_URL=http://localhost:8154```
