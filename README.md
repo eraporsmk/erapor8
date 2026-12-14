@@ -152,6 +152,20 @@ tengah jalan (termasuk server mati) = dibatalkan, database tetap seperti semula.
 tombol **Uji Restore** di halaman memastikan berkas bisa dipakai tanpa mengubah database. Langkah lengkap ada di
 `PANDUAN-UPDATE-WINDOWS.md`.
 
+## Kesehatan & Log
+
+**Pengaturan → Kesehatan & Log** (khusus Admin):
+
+- **Cek Kesehatan** memeriksa versi aplikasi dibandingkan versi database (apakah `app:update` belum dijalankan),
+  koneksi dan ukuran database, Periode Aktif dibandingkan tanggal, backup terakhir, sisa ruang disk, folder yang harus
+  bisa ditulis, `storage:link`, ekstensi dan `memory_limit` PHP, alat backup, dan `APP_DEBUG` di server publik.
+  Halaman ini hanya memeriksa, tidak mengubah apa pun. Tombol **Salin Hasil** menyalin ringkasannya untuk dikirim saat
+  meminta bantuan.
+- **Log** membaca `storage/logs/*.log` dari bagian paling akhir, sehingga berkas ratusan MB tetap cepat dibuka dan
+  hemat memori. Tersedia filter Error/Peringatan, pencarian (menelusuri ke bagian lebih lama dengan *Cari lebih jauh*),
+  tombol **Unduh**, dan **Kosongkan** untuk berkas yang terlalu besar. `update.log` tidak bisa dikosongkan karena
+  dipakai daftar backup.
+
 ## Edit file .env untuk menampilkan foto profile
 
 ```APP_URL=http://localhost:8154```

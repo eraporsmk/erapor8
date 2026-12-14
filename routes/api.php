@@ -4,6 +4,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\SettingController;
+use App\Http\Controllers\SistemController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\SinkronisasiController;
 use App\Http\Controllers\PtkController;
@@ -88,6 +89,13 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::post('/proses-restore', [SettingController::class, 'proses_restore']);
         Route::post('/hapus-file', [SettingController::class, 'hapus_file']);
         Route::post('/status-penilaian', [SettingController::class, 'status_penilaian']);
+    });
+    Route::group(['prefix' => 'sistem'], function () {
+        Route::get('/kesehatan', [SistemController::class, 'kesehatan']);
+        Route::get('/log', [SistemController::class, 'log']);
+        Route::get('/log/baca', [SistemController::class, 'baca_log']);
+        Route::get('/log/unduh', [SistemController::class, 'unduh_log']);
+        Route::post('/log/kosongkan', [SistemController::class, 'kosongkan_log']);
     });
     Route::group(['prefix' => 'referensi'], function () {
         Route::group(['prefix' => 'ptk'], function () {

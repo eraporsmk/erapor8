@@ -31,6 +31,13 @@ export default [
         action: 'read',
         subject: 'Administrator',
       },
+      {
+        title: 'Kesehatan & Log',
+        to: 'pengaturan-kesehatan-log',
+        icon: 'heart-pulse',
+        action: 'read',
+        subject: 'Administrator',
+      },
     ],
   },
   {
