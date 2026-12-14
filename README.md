@@ -165,6 +165,16 @@ tombol **Uji Restore** di halaman memastikan berkas bisa dipakai tanpa mengubah 
   hemat memori. Tersedia filter Error/Peringatan, pencarian (menelusuri ke bagian lebih lama dengan *Cari lebih jauh*),
   tombol **Unduh**, dan **Kosongkan** untuk berkas yang terlalu besar. `update.log` tidak bisa dikosongkan karena
   dipakai daftar backup.
+- Menu **Kesehatan & Log** diberi tanda angka bila Cek Kesehatan menemukan masalah atau hal yang perlu diperhatikan
+  (diperiksa saat aplikasi dibuka, disimpan 10 menit).
+
+## Kesiapan Rapor
+
+**Rapor → Kesiapan Rapor** (Admin) atau **Monitoring → Kesiapan Rapor** (Waka Kurikulum) menampilkan kelengkapan rapor
+**semua rombel dalam satu tabel**: nilai mapel, catatan wali kelas, ketidakhadiran, ekskul, kokurikuler (bila sudah
+dipakai), dan kenaikan kelas (semester genap). Klik satu rombel untuk melihat mapel dan guru yang belum mengisi.
+Tombol **Unduh Excel** berisi sheet per rombel dan sheet daftar mapel yang belum lengkap, untuk mengingatkan guru.
+Hitungannya sama dengan halaman wali kelas. Mapel agama hanya menghitung siswa yang beragama sesuai mapel.
 
 ## Edit file .env untuk menampilkan foto profile
 

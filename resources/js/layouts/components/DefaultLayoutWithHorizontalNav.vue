@@ -7,6 +7,14 @@ import NavbarShortcuts from '@/layouts/components/NavbarShortcuts.vue';
 import NavbarThemeSwitcher from '@/layouts/components/NavbarThemeSwitcher.vue';
 import UserProfile from '@/layouts/components/UserProfile.vue';
 import { HorizontalNavLayout } from '@layouts';
+import { muatTandaKesehatan } from '@/utils/tandaKesehatan'
+
+// Tanda di menu Kesehatan & Log bila Cek Kesehatan menemukan masalah (khusus Admin; hasil disimpan 10 menit).
+const ability = useAbility()
+onMounted(() => {
+  if (ability.can('read', 'Administrator'))
+    muatTandaKesehatan(useCookie('semester').value?.semester_id)
+})
 </script>
 
 <template>

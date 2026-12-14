@@ -1,3 +1,6 @@
+import { denganTandaKesehatan } from '@/utils/tandaKesehatan'
+
+// Tanda di menu Kesehatan & Log bila Cek Kesehatan menemukan masalah (lihat utils/tandaKesehatan.js)
 export default [
   {
     title: 'Pengaturan',
@@ -31,13 +34,13 @@ export default [
         action: 'read',
         subject: 'Administrator',
       },
-      {
+      denganTandaKesehatan({
         title: 'Kesehatan & Log',
         to: 'pengaturan-kesehatan-log',
         icon: 'heart-pulse',
         action: 'read',
         subject: 'Administrator',
-      },
+      }),
     ],
   },
 ]

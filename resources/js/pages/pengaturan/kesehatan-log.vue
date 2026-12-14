@@ -1,4 +1,6 @@
 <script setup>
+import { setelTandaKesehatan } from '@/utils/tandaKesehatan'
+
 definePage({
   meta: {
     action: 'read',
@@ -55,6 +57,7 @@ const muatKesehatan = async () => {
     const res = await $api('/sistem/kesehatan', { query: { semester_id: $semester.semester_id } })
     hasilCek.value = res.cek
     ringkas.value = res.ringkas
+    setelTandaKesehatan(res.ringkas)
     waktuCek.value = res.waktu
   } catch (error) {
     beritahu('error', pesanGalat(error, 'Cek kesehatan gagal dimuat.'))

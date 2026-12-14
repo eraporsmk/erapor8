@@ -319,29 +319,37 @@ function clearing($string){
     return preg_replace('/-+/', '', $string); // Replaces multiple hyphens with single one.
 }
 function filter_agama_siswa($pembelajaran_id, $rombongan_belajar_id){
-    $ref_agama = Agama::all();
-	$agama_id = [];
-	foreach ($ref_agama as $agama) {
-        $nama_agama = str_replace('Budha', 'Buddha', $agama->nama);
-        $agama_id[$agama->agama_id] = $nama_agama;
-    }
     $get_mapel = Pembelajaran::with('mata_pelajaran')->find($pembelajaran_id);
     // Mapel tidak ditemukan → NULL (tanpa saring agama). Dulu mengembalikan SELURUH daftar agama → where agama_id =
     // "Islam" → SQL error 500 di halaman Nilai Akhir.
     if(!$get_mapel || !$get_mapel->mata_pelajaran){
         return NULL;
     }
-    if($get_mapel){
-        $nama_mapel = str_replace('Pendidikan Agama', '', $get_mapel->mata_pelajaran->nama);
-        $nama_mapel = str_replace('KongHuChu', 'Konghuchu', $nama_mapel);
-        $nama_mapel = str_replace('Kong Hu Chu', 'Konghuchu', $nama_mapel);
-        $nama_mapel = str_replace('dan Budi Pekerti', '', $nama_mapel);
-        $nama_mapel = str_replace('Pendidikan Kepercayaan terhadap', '', $nama_mapel);
-        $nama_mapel = str_replace('Tuhan YME', 'Kepercayaan kpd Tuhan YME', $nama_mapel);
-        $nama_mapel = trim($nama_mapel);
-        $agama_id = array_search($nama_mapel, $agama_id);
+    return agama_dari_mapel($get_mapel->mata_pelajaran->nama);
+}
+/**
+ * agama_id untuk mapel agama/kepercayaan menurut NAMA mapel referensi (mis. "Pendidikan Agama Islam dan Budi Pekerti"),
+ * atau NULL bila bukan mapel agama. Dipakai filter_agama_siswa dan Kesiapan Rapor; daftar agama dibaca sekali per request.
+ */
+function agama_dari_mapel(?string $nama_mapel){
+    static $daftar_agama = null;
+    if ($daftar_agama === null) {
+        $daftar_agama = [];
+        foreach (Agama::all() as $agama) {
+            $daftar_agama[$agama->agama_id] = str_replace('Budha', 'Buddha', $agama->nama);
+        }
     }
-    return $agama_id ?: NULL;
+    if (!$nama_mapel) {
+        return NULL;
+    }
+    $nama_mapel = str_replace('Pendidikan Agama', '', $nama_mapel);
+    $nama_mapel = str_replace('KongHuChu', 'Konghuchu', $nama_mapel);
+    $nama_mapel = str_replace('Kong Hu Chu', 'Konghuchu', $nama_mapel);
+    $nama_mapel = str_replace('dan Budi Pekerti', '', $nama_mapel);
+    $nama_mapel = str_replace('Pendidikan Kepercayaan terhadap', '', $nama_mapel);
+    $nama_mapel = str_replace('Tuhan YME', 'Kepercayaan kpd Tuhan YME', $nama_mapel);
+    $nama_mapel = trim($nama_mapel);
+    return array_search($nama_mapel, $daftar_agama) ?: NULL;
 }
 function keterangan_ukk($n, $lang = 'ID')
 {

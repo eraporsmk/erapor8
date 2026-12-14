@@ -1,6 +1,14 @@
 // Menu Rapor khusus Admin (dipisah dari walas.js agar menu admin tersusun per bagian)
 export default [
   {
+    // Admin & Waka: kelengkapan rapor semua rombel dalam satu tabel (halaman sama dengan Monitoring → Kesiapan Rapor)
+    title: 'Kesiapan Rapor',
+    to: 'monitoring-kesiapan-rapor',
+    icon: { icon: 'tabler-checklist' },
+    action: 'read',
+    subject: 'Administrator',
+  },
+  {
     // Admin saja: Cetak Rapor kelas mana pun (isi sama dengan Wali Kelas → Cetak Rapor, termasuk ZIP)
     title: 'Cetak Rapor Kelas',
     to: 'cetak-rapor-kelas',

@@ -9,6 +9,14 @@ import UserProfile from '@/layouts/components/UserProfile.vue'
 
 // @layouts plugin
 import { VerticalNavLayout } from '@layouts'
+import { muatTandaKesehatan } from '@/utils/tandaKesehatan'
+
+// Tanda di menu Kesehatan & Log bila Cek Kesehatan menemukan masalah (khusus Admin; hasil disimpan 10 menit).
+const ability = useAbility()
+onMounted(() => {
+  if (ability.can('read', 'Administrator'))
+    muatTandaKesehatan(useCookie('semester').value?.semester_id)
+})
 </script>
 
 <template>
