@@ -144,10 +144,12 @@ Dari **Pengaturan → Backup/Restore Database**: pilih berkas dari daftar atau u
 
 ```bash
 php artisan app:restore-backup     # pilih berkas dari daftar
+php artisan app:restore-backup --uji   # uji saja: dijalankan penuh lalu dibatalkan
 ```
 
 Berkas diperiksa dulu, database sekarang dibackup dulu, dan penggantian isi berjalan dalam satu transaksi: gagal di
-tengah jalan (termasuk server mati) = dibatalkan, database tetap seperti semula. Langkah lengkap ada di
+tengah jalan (termasuk server mati) = dibatalkan, database tetap seperti semula. Unggah maks. 500 MB (per potongan);
+tombol **Uji Restore** di halaman memastikan berkas bisa dipakai tanpa mengubah database. Langkah lengkap ada di
 `PANDUAN-UPDATE-WINDOWS.md`.
 
 ## Edit file .env untuk menampilkan foto profile

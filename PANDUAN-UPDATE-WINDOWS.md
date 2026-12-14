@@ -124,12 +124,19 @@ hilang, jadi pastikan berkasnya benar.
 1. Login sebagai Admin, buka **Pengaturan → Backup/Restore Database**.
 2. Pilih berkas:
    - dari **daftar backup** (kolom *Asal*: Backup manual, Sebelum app:update, Sebelum restore, Unggahan), atau
-   - **unggah** berkas `.zip` sendiri. Berkas langsung diperiksa; berkas yang bukan backup e-Rapor ditolak.
-3. Klik **Restore**. Jendela restore menampilkan isi berkas (jumlah tabel & data, tanggal dibuat) dan **kapan backup
-   terakhir database sekarang dibuat**. Biarkan **"Backup database sekarang dulu"** tetap dicentang.
-4. Ketik `RESTORE`, lalu klik **Restore Sekarang**. Progres tampil per tahap: Periksa berkas → Backup dulu → Ganti
+   - **unggah** berkas `.zip` sendiri (maks. **500 MB**; diunggah per potongan, jadi tidak terbatas pengaturan PHP).
+     Berkas langsung diperiksa; berkas yang bukan backup e-Rapor ditolak.
+3. Klik **Restore**. Jendela restore menampilkan isi berkas (jumlah tabel & data, tanggal dibuat), **database tujuan
+   beserta versi PostgreSQL-nya** (cocok / tidak cocok dengan berkas), dan **kapan backup terakhir database sekarang
+   dibuat**. Biarkan **"Backup database sekarang dulu"** tetap dicentang.
+4. Ragu berkasnya bisa dipakai? Klik **Uji Restore (tidak menyimpan)**: seluruh proses dijalankan lalu dibatalkan,
+   database tidak berubah. Bila uji berhasil, klik **Lanjut Restore Sungguhan**.
+5. Ketik `RESTORE`, lalu klik **Restore Sekarang**. Progres tampil per tahap: Periksa berkas → Backup dulu → Ganti
    isi database → Penyesuaian versi.
-5. Selesai: semua pengguna harus **login ulang**.
+6. Selesai: semua pengguna harus **login ulang**.
+
+Bila gagal, jendela restore menampilkan **apa yang terjadi**, apakah database berubah (biasanya *tidak berubah*),
+**langkah yang bisa dilakukan**, dan **Detail teknis** (tombol *Salin detail* untuk dikirim ke teknisi).
 
 Pengaman:
 - Berkas diperiksa dulu tanpa menyentuh database (ZIP utuh, berisi dump e-Rapor, tidak ada perintah berbahaya).
@@ -138,7 +145,8 @@ Pengaman:
 - Penggantian isi database berjalan dalam **satu transaksi**: bila gagal di tengah jalan (berkas rusak, server mati,
   listrik padam), PostgreSQL membatalkan semuanya dan **database tetap seperti sebelum restore**.
 - Selama restore aplikasi dalam mode pemeliharaan, sehingga tidak ada input nilai yang terpotong.
-- Berkas yang lebih besar dari batas unggah server (tertera di halaman) bisa disalin langsung ke folder
+- Server PostgreSQL lama: pengaturan yang tidak dikenalnya (mis. `lock_timeout` di bawah versi 9.3) dilewati otomatis.
+- Berkas yang lebih besar dari 500 MB bisa disalin langsung ke folder
   `C:\eRaporSMK\dataweb\storage\app\private\e-rapor-smk\`, lalu muat ulang halaman.
 
 ### Lewat CMD
@@ -148,7 +156,9 @@ cd C:\eRaporSMK\dataweb
 php artisan app:restore-backup
 ```
 
-Pilih nomor berkas, lalu ketik `yes`. Pengamannya sama dengan restore lewat halaman. `php artisan app:restore` langsung
+Pilih nomor berkas, lalu ketik `yes`. Pengamannya sama dengan restore lewat halaman. CMD juga menampilkan versi
+PostgreSQL dan nama database tujuan — bandingkan dengan yang tampil di halaman bila hasil keduanya berbeda.
+`php artisan app:restore-backup --uji` menjalankan uji restore (dibatalkan di akhir, database tidak berubah). `php artisan app:restore` langsung
 memakai backup **terbaru** (menurut waktu).
 
 Bila restore terhenti dan e-Rapor tertahan di "sedang pemeliharaan", jalankan `php artisan up`. Database tidak berubah

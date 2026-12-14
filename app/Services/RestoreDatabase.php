@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use PDO;
+use App\Exceptions\RestoreGagal;
 use RuntimeException;
 use Throwable;
 use ZipArchive;
@@ -54,13 +55,17 @@ class RestoreDatabase
     /** Nomor baris dump yang sedang dibaca (untuk pesan galat). */
     private int $nomorBaris = 0;
 
+    /** Nama pengaturan (pg_settings) yang dikenal server tujuan: [nama => indeks]. */
+    private array $pengaturanServer = [];
+
     // ------------------------------------------------------------------------------------------------------------
     // Pemeriksaan berkas (tanpa menyentuh database)
     // ------------------------------------------------------------------------------------------------------------
 
     /**
      * Periksa berkas ZIP backup. Melempar RuntimeException berisi alasan yang bisa dibaca admin bila tidak layak.
-     * Mengembalikan ringkasan: nama, ukuran_zip, sql, ukuran_sql, db_asal, pembuat, dibuat, tabel, baris.
+     * Mengembalikan ringkasan: nama, ukuran_zip, sql, ukuran_sql, db_asal, pembuat, dibuat, tabel, baris,
+     * butuh (fitur PostgreSQL yang dipakai berkas => versi minimal, angka server_version_num).
      */
     public function periksa(string $zip, ?callable $lapor = null): array
     {
@@ -76,6 +81,7 @@ class RestoreDatabase
                 'dibuat' => date('Y-m-d H:i:s', filemtime($zip)),
                 'tabel' => 0,
                 'baris' => 0,
+                'butuh' => [],
             ];
             $tabel = [];
             $aliran = $this->aliran($arsip, $entri);
@@ -85,8 +91,13 @@ class RestoreDatabase
                 foreach ($this->urai($aliran, $kepala) as $p) {
                     if ($p[0] === 'sql') {
                         $sql = $this->periksaPernyataan($p[1]);
-                        if ($sql !== null && preg_match('/^CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(\S+)/i', $sql, $m)) {
-                            $tabel[] = $this->namaBaku($m[1]);
+                        if ($sql !== null) {
+                            if (preg_match('/^CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(\S+)/i', $sql, $m)) {
+                                $tabel[] = $this->namaBaku($m[1]);
+                            }
+                            foreach ($this->fiturBaru($sql) as $fitur => $versi) {
+                                $info['butuh'][$fitur] = max($info['butuh'][$fitur] ?? 0, $versi);
+                            }
                         }
                     } elseif ($p[0] === 'copy') {
                         $info['baris'] += count($p[3]);
@@ -117,6 +128,36 @@ class RestoreDatabase
         }
     }
 
+    /** Server database tujuan: versi PostgreSQL & nama database. */
+    public function server(): array
+    {
+        $pdo = DB::connection()->getPdo();
+
+        return [
+            'versi' => (string) $pdo->query('show server_version')->fetchColumn(),
+            'nomor' => (int) $pdo->query('show server_version_num')->fetchColumn(),
+            'database' => DB::connection()->getDatabaseName(),
+        ];
+    }
+
+    /**
+     * Fitur di berkas yang tidak dimiliki server tujuan (kosong = cocok). Pengaturan SET yang tidak dikenal,
+     * `CREATE SCHEMA IF NOT EXISTS` dan `CREATE SEQUENCE ... AS` disesuaikan otomatis, jadi tidak dihitung di sini.
+     * @return string[]
+     */
+    public function kecocokan(array $info, ?array $server = null): array
+    {
+        $server ??= $this->server();
+        $masalah = [];
+        foreach ($info['butuh'] ?? [] as $fitur => $minimal) {
+            if ($server['nomor'] < $minimal) {
+                $masalah[] = "Berkas memakai {$fitur} yang butuh PostgreSQL ".$this->versiTeks($minimal).' atau lebih baru (server ini PostgreSQL '.$server['versi'].').';
+            }
+        }
+
+        return $masalah;
+    }
+
     // ------------------------------------------------------------------------------------------------------------
     // Restore
     // ------------------------------------------------------------------------------------------------------------
@@ -125,97 +166,139 @@ class RestoreDatabase
      * Restore database dari $zip.
      *
      * $lapor(string $tahap, int $persen, string $pesan) dipanggil di setiap tahap dan berkala selama impor.
-     * Mengembalikan: info (hasil periksa), cadangan (path backup sebelum restore | null), update_ok (bool),
-     * update_pesan (string), durasi (detik).
-     * Melempar RuntimeException bila gagal; pesannya menyebut apakah database berubah atau tidak.
+     * $uji = true: seluruh langkah dijalankan (tanpa backup) lalu DIBATALKAN — memastikan berkas bisa di-restore
+     * tanpa mengubah apa pun.
+     * Mengembalikan: info, server, uji, cadangan (path | null), update_ok, update_pesan, durasi (detik).
+     * Melempar RestoreGagal (judul, penjelasan, saran, detail teknis, apakah database berubah).
      */
-    public function jalankan(string $zip, bool $backupDulu, callable $lapor): array
+    public function jalankan(string $zip, bool $backupDulu, callable $lapor, bool $uji = false): array
     {
         $mulai = microtime(true);
-        $kunci = $this->kunci();
+        $tahap = 'mulai';
+        $laporkan = function (string $t, int $persen, string $pesan) use (&$tahap, $lapor) {
+            $tahap = $t;
+            $lapor($t, $persen, $pesan);
+        };
         $cadangan = $this->cadangan = null;
         $turun = false;
         $diubah = false;
+        $kunci = null;
         // Seeder bawaan membaca 'database/data/...json' (path relatif): dari web folder kerja PHP adalah public/.
         $folderKerja = getcwd();
         @chdir(base_path());
         try {
-            // 1. Periksa berkas — database belum disentuh.
-            $lapor('periksa', 1, 'Memeriksa berkas '.basename($zip).' ...');
-            $info = $this->periksa($zip, fn (int $p) => $lapor('periksa', 1 + (int) ($p * 0.09), 'Memeriksa isi berkas ... '.$p.'%'));
-            $lapor('periksa', 10, 'Berkas layak: '.$info['tabel'].' tabel, '.number_format($info['baris'], 0, ',', '.').' baris data ('.$info['pembuat'].', '.$info['dibuat'].').');
+            $kunci = $this->kunci();
+
+            // 1. Periksa berkas & kecocokan dengan server — database belum disentuh.
+            $laporkan('periksa', 1, 'Memeriksa berkas '.basename($zip).' ...');
+            $info = $this->periksa($zip, fn (int $p) => $laporkan('periksa', 1 + (int) ($p * 0.08), 'Memeriksa isi berkas ... '.$p.'%'));
+            $laporkan('periksa', 9, 'Berkas layak: '.$info['tabel'].' tabel, '.number_format($info['baris'], 0, ',', '.').' baris data ('.$info['pembuat'].', dibuat '.$info['dibuat'].').');
+            $server = $this->server();
+            if ($masalah = $this->kecocokan($info, $server)) {
+                throw new RestoreGagal(
+                    'Berkas backup tidak cocok dengan server database ini',
+                    'Berkas dibuat dari PostgreSQL yang lebih baru dan memakai fitur yang tidak dimiliki server ini. '.implode(' ', $masalah),
+                    [
+                        'Perbarui PostgreSQL di server ini ke versi yang disebut di atas, lalu ulangi restore.',
+                        'Atau pakai berkas backup yang dibuat dari server dengan versi PostgreSQL yang sama.',
+                    ],
+                );
+            }
+            $laporkan('periksa', 10, 'Server database: PostgreSQL '.$server['versi'].', database "'.$server['database'].'" — cocok.');
 
             // Mode pemeliharaan: tidak ada yang mengubah data antara backup dan restore.
             $turun = $this->aplikasi('down');
 
             // 2. Backup database sekarang.
-            if ($backupDulu) {
-                $lapor('backup', 12, 'Membackup database sekarang (sebelum restore), mohon tunggu ...');
-                try {
-                    $hasil = app(BackupDatabase::class)->jalankan();
-                } catch (Throwable $e) {
-                    throw new RuntimeException("Backup database sekarang GAGAL, restore dibatalkan. Database TIDAK diubah.\n".$e->getMessage(), 0, $e);
-                }
+            if ($uji) {
+                $laporkan('backup', 12, 'Mode uji: tidak perlu backup karena tidak ada yang disimpan.');
+            } elseif ($backupDulu) {
+                $laporkan('backup', 12, 'Membackup database sekarang (sebelum restore), mohon tunggu ...');
+                $hasil = app(BackupDatabase::class)->jalankan();
                 $cadangan = $this->cadangan = $hasil['berkas'];
                 $this->catatLog('SEBELUM RESTORE', 'akan dipulihkan dari '.basename($zip), basename($cadangan));
-                $lapor('backup', 30, 'Backup tersimpan: '.basename($cadangan).' ('.$this->ukuran($hasil['ukuran']).').');
+                $laporkan('backup', 30, 'Backup tersimpan: '.basename($cadangan).' ('.$this->ukuran($hasil['ukuran']).').');
             } else {
-                $lapor('backup', 30, 'Backup database sekarang DILEWATI atas permintaan.');
+                $laporkan('backup', 30, 'Backup database sekarang DILEWATI atas permintaan.');
             }
 
-            // 3. Hapus isi lama + impor, satu transaksi.
-            $lapor('impor', 31, 'Mengganti isi database (satu transaksi; bila gagal semua dibatalkan) ...');
-            $this->impor($zip, $info, fn (int $p, string $pesan) => $lapor('impor', 31 + (int) ($p * 0.59), $pesan));
+            // 3. Hapus isi lama + impor, satu transaksi (mode uji: selalu dibatalkan di akhir).
+            $laporkan('impor', 31, $uji
+                ? 'Menguji penggantian isi database (semua dibatalkan di akhir) ...'
+                : 'Mengganti isi database (satu transaksi; bila gagal semua dibatalkan) ...');
+            $this->impor($zip, $info, fn (int $p, string $pesan) => $laporkan('impor', 31 + (int) ($p * 0.59), $pesan), !$uji);
+
+            if ($uji) {
+                $this->catatLog('UJI RESTORE', 'berhasil: '.basename($zip).' ('.$info['dibuat'].')', '-');
+                $laporkan('selesai', 100, 'Uji berhasil: berkas ini bisa di-restore. Semua perubahan uji sudah dibatalkan, database tidak berubah.');
+
+                return ['info' => $info, 'server' => $server, 'uji' => true, 'cadangan' => null, 'update_ok' => true, 'update_pesan' => '', 'durasi' => round(microtime(true) - $mulai)];
+            }
+
             $diubah = true;
             $this->catatLog('RESTORE', 'dari '.basename($zip).' ('.$info['dibuat'].')', $cadangan ? basename($cadangan) : '-');
-            $lapor('impor', 90, 'Database berhasil diganti dengan isi '.basename($zip).'.');
+            $laporkan('impor', 90, 'Database berhasil diganti dengan isi '.basename($zip).'.');
 
             // 4. Sesuaikan dengan versi aplikasi. Gagal di sini = peringatan: data hasil restore sudah tersimpan utuh.
-            $lapor('update', 91, 'Menyesuaikan database dengan versi aplikasi (app:update) ...');
+            $laporkan('update', 91, 'Menyesuaikan database dengan versi aplikasi (app:update) ...');
             [$updateOk, $updatePesan] = $this->sesuaikan();
-            $lapor('update', 99, $updateOk ? 'Penyesuaian versi selesai.' : 'Penyesuaian versi belum berhasil: '.$updatePesan);
+            $laporkan('update', 99, $updateOk ? 'Penyesuaian versi selesai.' : 'Penyesuaian versi belum berhasil: '.$updatePesan);
 
             return [
                 'info' => $info,
+                'server' => $server,
+                'uji' => false,
                 'cadangan' => $cadangan,
                 'update_ok' => $updateOk,
                 'update_pesan' => $updatePesan,
                 'durasi' => round(microtime(true) - $mulai),
             ];
         } catch (Throwable $e) {
-            $pesan = $e->getMessage();
-            if (!$diubah && !Str::contains($pesan, ['TIDAK diubah', 'tidak ada yang berubah'])) {
-                $pesan .= "\nDatabase TIDAK diubah.";
-            }
-            $this->catatLog('RESTORE GAGAL', 'dari '.basename($zip).': '.Str::limit(str_replace("\n", ' ', $pesan), 300), $cadangan ? basename($cadangan) : '-');
-            throw new RuntimeException($pesan, 0, $e);
+            $galat = $e instanceof RestoreGagal ? $e : $this->jelaskan($e, $tahap);
+            $galat->berubah = $diubah;
+            $this->catatLog($uji ? 'UJI RESTORE GAGAL' : 'RESTORE GAGAL', 'dari '.basename($zip).': '.$galat->judul.' — '
+                .Str::limit(str_replace("\n", ' ', $galat->teknis ?: $galat->penjelasan), 250), $cadangan ? basename($cadangan) : '-');
+            throw $galat;
         } finally {
             if ($turun) {
                 $this->aplikasi('up');
             }
-            flock($kunci, LOCK_UN);
-            fclose($kunci);
+            if ($kunci) {
+                flock($kunci, LOCK_UN);
+                fclose($kunci);
+            }
             if ($folderKerja !== false) {
                 @chdir($folderKerja);
             }
         }
     }
 
-    /** Hapus isi lama + jalankan seluruh dump dalam satu transaksi. Gagal = rollback (database tidak berubah). */
-    private function impor(string $zip, array $info, callable $lapor): void
+    /**
+     * Hapus isi lama + jalankan seluruh dump dalam satu transaksi. $simpan = false (uji) → selalu dibatalkan di akhir.
+     * Gagal = rollback (database tidak berubah); galat dilempar sebagai RestoreGagal.
+     */
+    private function impor(string $zip, array $info, callable $lapor, bool $simpan = true): void
     {
         [$arsip, $entri, $ukuranSql] = $this->bukaZip($zip);
         $koneksi = DB::connection();
         $pdo = $koneksi->getPdo();
+        $versi = (int) $pdo->query('show server_version_num')->fetchColumn();
+        $this->pengaturanServer = array_flip($pdo->query('select name from pg_settings')->fetchAll(PDO::FETCH_COLUMN));
         $koneksi->beginTransaction();
         try {
-            $pdo->exec("SET lock_timeout = '30s'");
-            try {
-                $this->hapusIsiLama($pdo);
-            } catch (Throwable $e) {
-                throw new RuntimeException('Tabel lama tidak bisa dihapus (mungkin sedang dipakai proses lain, coba lagi): '.$this->ringkasGalat($e), 0, $e);
+            // lock_timeout baru ada sejak PostgreSQL 9.3.
+            $batasKunci = isset($this->pengaturanServer['lock_timeout']);
+            if ($batasKunci) {
+                $pdo->exec("SET lock_timeout = '30s'");
             }
-            $pdo->exec("SET lock_timeout = '0'");
+            try {
+                $this->hapusIsiLama($pdo, $versi);
+            } catch (Throwable $e) {
+                throw $this->jelaskan($e, 'hapus');
+            }
+            if ($batasKunci) {
+                $pdo->exec("SET lock_timeout = '0'");
+            }
             $lapor(0, 'Isi lama dihapus (belum tersimpan), mengimpor data ...');
 
             $aliran = $this->aliran($arsip, $entri);
@@ -226,7 +309,8 @@ class RestoreDatabase
                 foreach ($this->urai($aliran, $kepala) as $p) {
                     try {
                         if ($p[0] === 'sql') {
-                            if (($sql = $this->periksaPernyataan($p[1])) !== null) {
+                            $sql = $this->periksaPernyataan($p[1]);
+                            if ($sql !== null && ($sql = $this->sesuaikanVersi($sql, $versi)) !== null) {
                                 $pdo->exec($sql);
                             }
                         } elseif ($p[0] === 'copy') {
@@ -236,7 +320,7 @@ class RestoreDatabase
                             $baris += count($p[3]);
                         }
                     } catch (Throwable $e) {
-                        throw new RuntimeException('Gagal di baris '.$this->nomorBaris.' berkas SQL: '.$this->ringkasGalat($e), 0, $e);
+                        throw $this->jelaskan($e, 'impor', $this->nomorBaris, $p[0] === 'sql' ? $p[1] : 'COPY '.$p[1]);
                     }
                     if (microtime(true) - $terakhir > 1) {
                         $terakhir = microtime(true);
@@ -248,22 +332,32 @@ class RestoreDatabase
                 fclose($aliran);
             }
 
-            $kurang = array_values(array_filter(self::TABEL_INTI, fn ($t) => $pdo->query('select to_regclass('.$pdo->quote($t).')')->fetchColumn() === null));
+            // to_regclass baru ada sejak 9.4 — pakai katalog langsung.
+            $ada = $pdo->prepare('select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = ? and c.relname = ?');
+            $kurang = array_values(array_filter(self::TABEL_INTI, function ($t) use ($ada) {
+                $ada->execute(explode('.', $t, 2));
+                return (int) $ada->fetchColumn() === 0;
+            }));
             if ($kurang) {
-                throw new RuntimeException('Hasil restore tidak lengkap: tabel '.implode(', ', $kurang).' tidak terbentuk.');
+                throw new RestoreGagal('Hasil restore tidak lengkap', 'Tabel '.implode(', ', $kurang).' tidak terbentuk dari berkas ini.', ['Pakai berkas backup lain.']);
             }
             if ((int) $pdo->query('select count(*) from public.users')->fetchColumn() === 0) {
-                throw new RuntimeException('Hasil restore tidak berisi pengguna (tabel users kosong) — tidak ada yang bisa login.');
+                throw new RestoreGagal('Berkas tidak berisi pengguna', 'Tabel users di berkas ini kosong, sehingga tidak ada yang bisa login setelah restore.', ['Pakai berkas backup lain.']);
             }
-            $lapor(100, 'Impor selesai ('.number_format($baris, 0, ',', '.').' baris data), menyimpan ...');
-            $koneksi->commit();
+            if ($simpan) {
+                $lapor(100, 'Impor selesai ('.number_format($baris, 0, ',', '.').' baris data), menyimpan ...');
+                $koneksi->commit();
+            } else {
+                $lapor(100, 'Impor uji selesai ('.number_format($baris, 0, ',', '.').' baris data), membatalkan semua perubahan ...');
+                $koneksi->rollBack(0);
+            }
         } catch (Throwable $e) {
             try {
                 $koneksi->rollBack(0);
             } catch (Throwable) {
                 // Koneksi putus: PostgreSQL sendiri membatalkan transaksi yang belum di-commit.
             }
-            throw new RuntimeException("Restore GAGAL dan DIBATALKAN — database kembali seperti sebelum restore (tidak ada yang berubah).\n".$e->getMessage(), 0, $e);
+            throw $e instanceof RestoreGagal ? $e : $this->jelaskan($e, 'impor', $this->nomorBaris);
         } finally {
             $arsip->close();
             // search_path/SET dari dump berlaku untuk sesi ini; mulai sesi baru yang bersih.
@@ -271,10 +365,14 @@ class RestoreDatabase
         }
     }
 
-    /** Hapus semua skema aplikasi (kecuali public) dan semua objek di public, selain milik extension. */
-    private function hapusIsiLama(PDO $pdo): void
+    /**
+     * Hapus semua skema aplikasi (kecuali public) dan semua objek di public, selain milik extension.
+     * Hanya memakai katalog yang ada sejak PostgreSQL 9.1 (tanpa regnamespace/prokind).
+     */
+    private function hapusIsiLama(PDO $pdo, int $versi): void
     {
         $bukanExtension = "not exists (select 1 from pg_depend d where d.objid = %s and d.deptype = 'e')";
+        $public = "(select oid from pg_namespace where nspname = 'public')";
         $skema = $pdo->query("
             select quote_ident(nspname) from pg_namespace
             where nspname not in ('pg_catalog', 'information_schema', 'public') and nspname not like 'pg\\_%'
@@ -286,27 +384,172 @@ class RestoreDatabase
         foreach ($jenis as $kind => $sebutan) {
             $nama = $pdo->query("
                 select 'public.'||quote_ident(c.relname) from pg_class c
-                where c.relnamespace = 'public'::regnamespace and c.relkind = '{$kind}' and ".sprintf($bukanExtension, 'c.oid'))->fetchAll(PDO::FETCH_COLUMN);
+                where c.relnamespace = {$public} and c.relkind = '{$kind}' and ".sprintf($bukanExtension, 'c.oid'))->fetchAll(PDO::FETCH_COLUMN);
             foreach ($nama as $n) {
                 $pdo->exec("DROP {$sebutan} IF EXISTS {$n} CASCADE");
             }
         }
+        $jenisFungsi = $versi >= 110000
+            ? "case p.prokind when 'p' then 'PROCEDURE' when 'a' then 'AGGREGATE' else 'FUNCTION' end"
+            : "case when p.proisagg then 'AGGREGATE' else 'FUNCTION' end";
         $fungsi = $pdo->query("
-            select case p.prokind when 'p' then 'PROCEDURE' when 'a' then 'AGGREGATE' else 'FUNCTION' end
-                   ||' public.'||quote_ident(p.proname)||'('||pg_get_function_identity_arguments(p.oid)||')'
-            from pg_proc p where p.pronamespace = 'public'::regnamespace and ".sprintf($bukanExtension, 'p.oid'))->fetchAll(PDO::FETCH_COLUMN);
+            select {$jenisFungsi}||' public.'||quote_ident(p.proname)||'('||pg_get_function_identity_arguments(p.oid)||')'
+            from pg_proc p where p.pronamespace = {$public} and ".sprintf($bukanExtension, 'p.oid'))->fetchAll(PDO::FETCH_COLUMN);
         foreach ($fungsi as $f) {
             $pdo->exec("DROP {$f} CASCADE");
         }
         $tipe = $pdo->query("
             select case t.typtype when 'd' then 'DOMAIN' else 'TYPE' end||' public.'||quote_ident(t.typname)
             from pg_type t
-            where t.typnamespace = 'public'::regnamespace and t.typtype in ('e', 'd', 'r', 'c')
+            where t.typnamespace = {$public} and t.typtype in ('e', 'd', 'r', 'c')
               and (t.typtype <> 'c' or (select c.relkind from pg_class c where c.oid = t.typrelid) = 'c')
               and ".sprintf($bukanExtension, 't.oid'))->fetchAll(PDO::FETCH_COLUMN);
         foreach ($tipe as $t) {
             $pdo->exec("DROP {$t} IF EXISTS CASCADE");
         }
+    }
+
+    /**
+     * Sesuaikan pernyataan dump dengan versi server tujuan (berkas dari PostgreSQL baru → server lama):
+     * - SET pengaturan yang tidak dikenal server (lock_timeout < 9.3, idle_in_transaction_session_timeout < 9.6,
+     *   transaction_timeout < 17, default_with_oids >= 12, dll) dilewati — hanya memengaruhi sesi restore ini.
+     * - CREATE SCHEMA IF NOT EXISTS (9.3+) → CREATE SCHEMA (skema lama sudah dihapus).
+     * - CREATE SEQUENCE ... AS integer (10+) → tanpa AS (bawaan bigint, nilai tetap sama).
+     * Kembalikan null bila pernyataan dilewati.
+     */
+    private function sesuaikanVersi(string $sql, int $versi): ?string
+    {
+        if (preg_match('/^\s*SET\s+(?:SESSION\s+)?([a-z_][a-z0-9_]*)\s*(?:=|\bTO\b)/i', $sql, $m)
+            && !isset($this->pengaturanServer[strtolower($m[1])])) {
+            return null;
+        }
+        if ($versi < 90300 && preg_match('/^\s*CREATE\s+SCHEMA\s+IF\s+NOT\s+EXISTS\s+(\S+?)\s*;?\s*$/i', $sql, $m)) {
+            return strtolower(trim($m[1], '"')) === 'public' ? null : 'CREATE SCHEMA '.$m[1];
+        }
+        if ($versi < 100000 && preg_match('/^\s*CREATE\s+SEQUENCE\s/i', $sql)) {
+            return preg_replace('/\s+AS\s+(?:smallint|integer|bigint)\b/i', '', $sql, 1);
+        }
+
+        return $sql;
+    }
+
+    /** Fitur PostgreSQL baru yang dipakai satu pernyataan: [keterangan => server_version_num minimal]. */
+    private function fiturBaru(string $sql): array
+    {
+        $fitur = [];
+        if (preg_match('/^\s*CREATE\s+(?:UNLOGGED\s+)?TABLE\s/i', $sql)) {
+            if (preg_match('/\bAS\s+IDENTITY\b/i', $sql)) {
+                $fitur['kolom IDENTITY'] = 100000;
+            }
+            if (preg_match('/\bGENERATED\s+ALWAYS\s+AS\s*\(.*\)\s*STORED\b/is', $sql)) {
+                $fitur['kolom GENERATED'] = 120000;
+            }
+            if (preg_match('/\bPARTITION\s+(?:BY|OF)\b/i', $sql)) {
+                $fitur['tabel partisi'] = 100000;
+            }
+            if (preg_match('/\sjsonb\b/i', $sql)) {
+                $fitur['tipe data jsonb'] = 90400;
+            }
+        }
+        if (preg_match('/^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s.*\)\s*INCLUDE\s*\(/is', $sql)) {
+            $fitur['indeks INCLUDE'] = 110000;
+        }
+        if (preg_match('/^\s*CREATE\s+MATERIALIZED\s+VIEW\s/i', $sql)) {
+            $fitur['materialized view'] = 90300;
+        }
+
+        return $fitur;
+    }
+
+    /** 90224 → "9.2", 120005 → "12". */
+    private function versiTeks(int $nomor): string
+    {
+        return $nomor >= 100000 ? (string) intdiv($nomor, 10000) : intdiv($nomor, 10000).'.'.intdiv($nomor % 10000, 100);
+    }
+
+    /**
+     * Ubah galat apa pun menjadi penjelasan yang bisa dibaca admin. $tahap: periksa | backup | hapus | impor | lainnya.
+     */
+    public function jelaskan(Throwable $e, string $tahap, ?int $baris = null, ?string $pernyataan = null): RestoreGagal
+    {
+        if ($e instanceof RestoreGagal) {
+            return $e;
+        }
+        $asli = trim($e->getMessage());
+        $kecil = strtolower($asli);
+        $teknisPdo = $e instanceof \PDOException || str_contains($asli, 'SQLSTATE');
+        $teknis = $teknisPdo
+            ? trim($asli.($baris ? "\n(baris {$baris} berkas SQL".($pernyataan ? ': '.Str::limit(preg_replace('/\s+/', ' ', $pernyataan), 160) : '').')' : ''))
+            : ($tahap === 'backup' ? $asli : '');
+        $versiServer = '';
+        try {
+            $versiServer = ' (PostgreSQL '.DB::connection()->getPdo()->query('show server_version')->fetchColumn().')';
+        } catch (Throwable) {
+            // koneksi putus
+        }
+        $laporkan = 'Bila masih gagal, salin "Detail teknis" di bawah dan kirim ke pengembang / teknisi.';
+
+        $pola = [
+            // Koneksi dulu: "database ... does not exist" bukan masalah isi berkas.
+            [['password authentication failed', 'no pg_hba.conf entry', 'role "'], 'Tidak bisa masuk ke server database',
+                'Nama pengguna / password database di file .env (DB_USERNAME, DB_PASSWORD) ditolak server PostgreSQL.',
+                ['Periksa DB_USERNAME dan DB_PASSWORD di file .env e-Rapor, lalu jalankan: php artisan config:clear', $laporkan]],
+            [['sqlstate[08', 'connection to server', 'could not connect', 'server closed the connection', 'terminating connection',
+                'connection refused', 'no connection to the server'], 'Koneksi ke database gagal atau terputus',
+                'e-Rapor tidak bisa terhubung ke PostgreSQL, atau koneksi terputus di tengah proses. Database tidak diubah.',
+                ['Pastikan layanan PostgreSQL berjalan dan DB_HOST, DB_PORT, DB_DATABASE di file .env benar.',
+                    'Setelah mengubah .env jalankan: php artisan config:clear', $laporkan]],
+            [['unrecognized configuration parameter'], 'Server database tidak mengenal pengaturan di berkas backup',
+                'Server database'.$versiServer.' lebih lama dari server tempat backup dibuat, sehingga ada pengaturan yang tidak dikenalnya.',
+                ['Pastikan e-Rapor sudah versi terbaru (git pull), lalu ulangi — pengaturan yang tidak dikenal kini dilewati otomatis.', 'Disarankan memperbarui PostgreSQL ke versi 12 atau lebih baru.', $laporkan]],
+            [['syntax error', 'feature not supported', 'type "', 'function ', 'does not exist'], 'Isi backup memakai fitur yang tidak dimiliki server ini',
+                'Berkas kemungkinan dibuat dari PostgreSQL yang lebih baru daripada server ini'.$versiServer.'.',
+                ['Klik "Uji Restore" untuk berkas lain, atau buat backup dari server dengan versi PostgreSQL yang sama.', 'Disarankan memperbarui PostgreSQL ke versi 12 atau lebih baru.', $laporkan]],
+            [['permission denied', 'must be owner', 'must be superuser'], 'Akun database tidak punya izin yang cukup',
+                'Akun yang dipakai e-Rapor (DB_USERNAME di file .env) tidak boleh menghapus/membuat sebagian tabel atau skema.',
+                ['Isi DB_USERNAME di .env dengan pemilik database (biasanya postgres), lalu ulangi.', $laporkan]],
+            [['lock timeout', 'lock_timeout', 'deadlock'], 'Database sedang dipakai proses lain',
+                'Ada proses lain (mis. sinkron Dapodik, antrean, atau aplikasi lain) yang sedang memakai tabel, sehingga tabel lama tidak bisa diganti.',
+                ['Tutup aplikasi sinkron / proses lain yang memakai database, tunggu sebentar, lalu ulangi.']],
+            [['duplicate key', 'violates'], 'Isi berkas backup tidak konsisten',
+                'Berkas berisi data ganda atau relasi antartabel yang tidak cocok, kemungkinan berkas rusak atau dibuat saat data sedang berubah.',
+                ['Pakai berkas backup lain (mis. yang lebih baru), atau unduh/unggah ulang berkasnya.', $laporkan]],
+            [['no space left', 'could not extend file', 'disk full'], 'Ruang disk server penuh',
+                'Penyimpanan server tidak cukup untuk menampung database hasil restore.',
+                ['Kosongkan ruang disk (mis. hapus berkas backup lama di daftar), lalu ulangi.']],
+            [['out of memory'], 'Memori server tidak cukup', 'Server kehabisan memori saat restore.',
+                ['Tutup aplikasi lain di server, lalu ulangi.', $laporkan]],
+            [['restore lain sedang berjalan'], 'Restore lain sedang berjalan', 'Hanya satu restore yang boleh berjalan dalam satu waktu.',
+                ['Tunggu restore yang sedang berjalan selesai, lalu muat ulang halaman ini.']],
+            [['terpotong', 'tidak lengkap', 'zip rusak', 'bukan zip', 'tidak bisa dibaca', 'kosong (0 byte)'], 'Berkas backup rusak atau tidak lengkap',
+                $teknisPdo ? 'Berkas tidak bisa dibaca sampai selesai.' : $asli,
+                ['Unduh ulang berkas backup dari sumbernya, lalu unggah ulang.']],
+            [['bukan backup database e-rapor', 'tidak berisi dump', 'lebih dari satu dump'], 'Berkas bukan backup database e-Rapor',
+                $asli, ['Pakai berkas ZIP hasil tombol "Proses Backup" e-Rapor (berisi folder db-dumps).']],
+            [['tidak diizinkan', 'tidak didukung'], 'Berkas berisi perintah yang tidak diizinkan',
+                $asli.' Demi keamanan server, restore hanya menjalankan perintah pembuatan tabel dan data.',
+                ['Pakai berkas hasil Backup e-Rapor atau pg_dump biasa.', $laporkan]],
+        ];
+        foreach ($pola as [$kata, $judul, $penjelasan, $saran]) {
+            foreach ($kata as $k) {
+                if (str_contains($kecil, $k)) {
+                    return new RestoreGagal($judul, $penjelasan, $saran, $teknis, false, $e);
+                }
+            }
+        }
+
+        return match ($tahap) {
+            'periksa' => new RestoreGagal('Berkas tidak bisa dipakai untuk restore', $teknisPdo ? 'Berkas tidak lolos pemeriksaan.' : $asli,
+                ['Pakai berkas backup lain.'], $teknis, false, $e),
+            'backup' => new RestoreGagal('Backup database sekarang gagal',
+                'Restore dihentikan sebelum database disentuh, karena backup pengaman tidak bisa dibuat.',
+                ['Periksa ruang disk server, lalu ulangi.', 'Bila yakin, ulangi dengan pilihan "Backup database sekarang dulu" dimatikan (data sekarang tidak bisa dikembalikan).', $laporkan],
+                $teknis, false, $e),
+            'hapus', 'impor' => new RestoreGagal('Restore gagal saat mengganti isi database',
+                'Ada perintah di berkas backup yang ditolak server database'.$versiServer.'.',
+                ['Klik "Uji Restore" untuk berkas lain, atau buat backup baru dari server asal.', $laporkan], $teknis ?: $asli, false, $e),
+            default => new RestoreGagal('Restore gagal', $teknisPdo ? 'Terjadi galat di server database.' : $asli, [$laporkan], $teknis, false, $e),
+        };
     }
 
     /** app:update tanpa backup; migrasi tanpa pertanyaan karena restore sudah dikonfirmasi. */
@@ -620,17 +863,6 @@ class RestoreDatabase
     {
         @file_put_contents(storage_path('logs/update.log'), sprintf("[%s] %s | %s | backup: %s\n",
             now()->format('Y-m-d H:i:s'), $status, $keterangan, $backup), FILE_APPEND);
-    }
-
-    private function ringkasGalat(Throwable $e): string
-    {
-        $pesan = $e->getMessage();
-        // PDOException: "SQLSTATE[...]: ...: 7 ERROR:  pesan\nLINE 1: ..." → ambil inti pesannya.
-        if (preg_match('/ERROR:\s+(.+?)(?:\n|$)/', $pesan, $m)) {
-            $pesan = $m[1];
-        }
-
-        return Str::limit(trim($pesan), 300);
     }
 
     private function ukuran(int $byte): string

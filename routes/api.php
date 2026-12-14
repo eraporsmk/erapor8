@@ -83,6 +83,7 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::post('/proses-backup', [SettingController::class, 'proses_backup']);
         Route::get('/unduh-backup/{file}', [SettingController::class, 'unduh_backup']);
         Route::post('/upload-restore', [SettingController::class, 'upload_restore']);
+        Route::post('/unggah-potongan', [SettingController::class, 'unggah_potongan']);
         Route::post('/periksa-restore', [SettingController::class, 'periksa_restore']);
         Route::post('/proses-restore', [SettingController::class, 'proses_restore']);
         Route::post('/hapus-file', [SettingController::class, 'hapus_file']);

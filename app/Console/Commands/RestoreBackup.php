@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use Illuminate\Console\Command;
 use App\Services\BackupDatabase;
 use App\Services\RestoreDatabase;
+use App\Exceptions\RestoreGagal;
 use Throwable;
 
 /**
@@ -18,9 +19,10 @@ class RestoreBackup extends Command
 {
     protected $signature = 'app:restore-backup
         {berkas? : Nama berkas backup (.zip). Kosongkan untuk memilih dari daftar}
-        {--db-lewat : Jangan backup database yang sekarang sebelum restore (tidak disarankan)}';
+        {--db-lewat : Jangan backup database yang sekarang sebelum restore (tidak disarankan)}
+        {--uji : Uji restore saja: dijalankan penuh lalu DIBATALKAN, database tidak berubah}';
 
-    protected $description = 'Restore database dari berkas ZIP backup (pilih dari daftar). Database sekarang dibackup dulu; gagal = dibatalkan otomatis. Opsi: --db-lewat';
+    protected $description = 'Restore database dari berkas ZIP backup (pilih dari daftar). Database sekarang dibackup dulu; gagal = dibatalkan otomatis. Opsi: --uji, --db-lewat';
 
     protected $help = <<<'TXT'
 Memulihkan database dari berkas ZIP di folder backup: backup otomatis
@@ -30,6 +32,7 @@ Folder: storage/app/private/<nama-aplikasi>/
 
   php artisan app:restore-backup              Pilih berkas dari daftar
   php artisan app:restore-backup NAMA.zip     Langsung berkas tertentu
+  php artisan app:restore-backup --uji        Uji saja (jalan penuh lalu dibatalkan)
   php artisan app:restore-backup --db-lewat   Tanpa backup database sekarang
 
 Urutan: periksa berkas -> backup database sekarang -> ganti isi database dalam
@@ -58,25 +61,41 @@ TXT;
         try {
             $info = $restore->periksa($berkas);
         } catch (Throwable $e) {
-            $this->error('Berkas tidak bisa dipakai: '.$e->getMessage());
-            $this->line('Database TIDAK diubah.');
+            $this->tampilkanGagal($restore->jelaskan($e, 'periksa'));
             return self::FAILURE;
         }
+        try {
+            $server = $restore->server();
+        } catch (Throwable $e) {
+            $this->tampilkanGagal($restore->jelaskan($e, 'periksa'));
+            return self::FAILURE;
+        }
+        $masalah = $restore->kecocokan($info, $server);
+        $uji = (bool) $this->option('uji');
 
         $this->newLine();
         $this->line('<fg=red>'.str_repeat('=', 66).'</>');
-        $this->line('<fg=white;bg=red;options=bold> PERHATIAN: SELURUH DATABASE AKAN DIGANTI </>');
+        $this->line($uji
+            ? '<fg=black;bg=yellow;options=bold> UJI RESTORE: dijalankan penuh lalu DIBATALKAN (database tidak berubah) </>'
+            : '<fg=white;bg=red;options=bold> PERHATIAN: SELURUH DATABASE AKAN DIGANTI </>');
         $this->line('<fg=red>'.str_repeat('=', 66).'</>');
-        $this->line(' Database : '.config('database.connections.'.config('database.default').'.database'));
+        $this->line(' Server   : PostgreSQL '.$server['versi'].' — database "'.$server['database'].'"');
+        foreach ($masalah as $m) {
+            $this->line(' <fg=red>TIDAK COCOK: '.$m.'</>');
+        }
         $this->line(' Diganti  : '.$info['nama'].' ('.$this->ukuran($info['ukuran_zip']).')');
         $this->line(' Isi      : '.$info['tabel'].' tabel, '.number_format($info['baris'], 0, ',', '.').' baris data, dibuat '.$info['dibuat'].' ('.$info['pembuat'].')');
         $this->line(' Data yang dibuat SETELAH backup itu akan hilang.');
-        $this->line($this->option('db-lewat')
+        $this->line($uji ? ' Tidak ada backup yang dibuat (uji tidak mengubah apa pun).' : ($this->option('db-lewat')
             ? ' <fg=yellow>Database sekarang TIDAK dibackup (--db-lewat).</>'
-            : ' Database sekarang DIBACKUP dulu, supaya masih bisa dikembalikan.');
+            : ' Database sekarang DIBACKUP dulu, supaya masih bisa dikembalikan.'));
         $this->line(' Gagal di tengah jalan = dibatalkan otomatis, database tidak berubah.');
         $this->line('<fg=red>'.str_repeat('=', 66).'</>');
-        if (!$this->confirm('Ketik "yes" untuk melanjutkan restore', false)) {
+        if ($masalah) {
+            $this->error('Berkas ini tidak cocok dengan server database di atas, restore tidak dijalankan. Database TIDAK diubah.');
+            return self::FAILURE;
+        }
+        if (!$this->confirm($uji ? 'Ketik "yes" untuk menjalankan uji restore' : 'Ketik "yes" untuk melanjutkan restore', false)) {
             $this->info('Restore dibatalkan, database tidak diubah.');
             return self::SUCCESS;
         }
@@ -92,17 +111,18 @@ TXT;
                 $tahapTerakhir = $tahap;
                 $persenTerakhir = $persen;
                 $this->line(sprintf('  [%3d%%] %s', $persen, $pesan));
-            });
+            }, $uji);
         } catch (Throwable $e) {
-            $this->newLine();
-            $this->error('RESTORE GAGAL');
-            foreach (explode("\n", $e->getMessage()) as $baris) {
-                $this->line('  '.$baris);
-            }
+            $this->tampilkanGagal($e instanceof RestoreGagal ? $e : $restore->jelaskan($e, 'impor'), $restore->cadangan);
             return self::FAILURE;
         }
 
         $this->newLine();
+        if ($uji) {
+            $this->info('UJI RESTORE BERHASIL dalam '.$hasil['durasi'].' detik: berkas ini aman untuk di-restore. Database TIDAK diubah.');
+            $this->line('Restore sungguhan: php artisan app:restore-backup '.basename($berkas));
+            return self::SUCCESS;
+        }
         $this->info('RESTORE BERHASIL dalam '.$hasil['durasi'].' detik.');
         if (!$hasil['update_ok']) {
             $this->warn('Penyesuaian versi belum berhasil: '.$hasil['update_pesan']);
@@ -135,6 +155,34 @@ TXT;
         $nomor = array_search($dipilih, $pilihan, true);
 
         return $nomor === false ? null : $daftar[$nomor - 1]['path'];
+    }
+
+    /** Galat yang jelas: apa yang terjadi, apakah database berubah, apa yang perlu dilakukan, detail teknis. */
+    private function tampilkanGagal(RestoreGagal $g, ?string $cadangan = null): void
+    {
+        $this->newLine();
+        $this->line('<fg=white;bg=red;options=bold> '.$g->judul.' </>');
+        $this->line(' '.$g->penjelasan);
+        $this->line($g->berubah
+            ? ' <fg=yellow>Database SUDAH diganti; hanya penyesuaian sesudahnya yang gagal.</>'
+            : ' <fg=green>Database TIDAK berubah (dibatalkan otomatis).</>');
+        if ($g->saran) {
+            $this->newLine();
+            $this->line(' Yang bisa dilakukan:');
+            foreach ($g->saran as $i => $saran) {
+                $this->line('  '.($i + 1).'. '.$saran);
+            }
+        }
+        if ($cadangan) {
+            $this->line(' Backup sebelum restore: '.basename($cadangan));
+        }
+        if ($g->teknis !== '') {
+            $this->newLine();
+            $this->line(' <fg=gray>Detail teknis:</>');
+            foreach (explode("\n", $g->teknis) as $baris) {
+                $this->line('  <fg=gray>'.$baris.'</>');
+            }
+        }
     }
 
     private function ukuran(int $byte): string
