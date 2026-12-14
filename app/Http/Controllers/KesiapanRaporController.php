@@ -143,14 +143,16 @@ class KesiapanRaporController extends Controller
         $perRombel = collect(DB::select("with ar as ($anggota)
             select ar.rombongan_belajar_id,
                 count(*) as siswa,
-                count(*) filter (where exists (select 1 from catatan_wali c where c.anggota_rombel_id = ar.anggota_rombel_id
-                    and c.type = 'catatan_walas' and c.deleted_at is null and coalesce(trim(c.uraian_deskripsi), '') <> '')) as catatan,
-                count(*) filter (where exists (select 1 from catatan_wali c where c.anggota_rombel_id = ar.anggota_rombel_id
-                    and c.type = 'kokurikuler' and c.deleted_at is null and coalesce(trim(c.uraian_deskripsi), '') <> '')) as kokurikuler,
-                count(*) filter (where exists (select 1 from absensi x where x.anggota_rombel_id = ar.anggota_rombel_id
-                    and x.deleted_at is null)) as absensi,
-                count(*) filter (where exists (select 1 from kenaikan_kelas k where k.anggota_rombel_id = ar.anggota_rombel_id
-                    and k.deleted_at is null)) as kenaikan
+                sum(case when exists (select 1 from catatan_wali c where c.anggota_rombel_id = ar.anggota_rombel_id
+                    and c.type = 'catatan_walas' and c.deleted_at is null and coalesce(trim(c.uraian_deskripsi), '') <> '')
+                    then 1 else 0 end) as catatan,
+                sum(case when exists (select 1 from catatan_wali c where c.anggota_rombel_id = ar.anggota_rombel_id
+                    and c.type = 'kokurikuler' and c.deleted_at is null and coalesce(trim(c.uraian_deskripsi), '') <> '')
+                    then 1 else 0 end) as kokurikuler,
+                sum(case when exists (select 1 from absensi x where x.anggota_rombel_id = ar.anggota_rombel_id
+                    and x.deleted_at is null) then 1 else 0 end) as absensi,
+                sum(case when exists (select 1 from kenaikan_kelas k where k.anggota_rombel_id = ar.anggota_rombel_id
+                    and k.deleted_at is null) then 1 else 0 end) as kenaikan
             from ar group by ar.rombongan_belajar_id", $ikat))->keyBy('rombongan_belajar_id');
 
         // Jumlah siswa per agama per rombel: mapel agama hanya untuk siswa beragama itu (sama dengan input nilai).
@@ -164,8 +166,8 @@ class KesiapanRaporController extends Controller
 
         $ekskul = collect(DB::select("with ar as ($anggota)
             select ar.rombongan_belajar_id, count(e.anggota_rombel_id) as anggota,
-                count(e.anggota_rombel_id) filter (where exists (select 1 from nilai_ekstrakurikuler n
-                    where n.anggota_rombel_id = e.anggota_rombel_id and n.deleted_at is null)) as dinilai
+                sum(case when exists (select 1 from nilai_ekstrakurikuler n
+                    where n.anggota_rombel_id = e.anggota_rombel_id and n.deleted_at is null) then 1 else 0 end) as dinilai
             from ar
             join anggota_rombel e on e.peserta_didik_id = ar.peserta_didik_id and e.deleted_at is null
             join rombongan_belajar re on re.rombongan_belajar_id = e.rombongan_belajar_id and re.deleted_at is null

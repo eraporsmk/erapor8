@@ -196,9 +196,9 @@ class KetidakhadiranExcelController extends Controller
                 coalesce(x.sakit, 0) as sakit, coalesce(x.izin, 0) as izin, coalesce(x.alpa, 0) as alpa
             from anggota_rombel a
             join peserta_didik pd on pd.peserta_didik_id = a.peserta_didik_id and pd.deleted_at is null
-            left join lateral (select sakit, izin, alpa from absensi
-                where anggota_rombel_id = a.anggota_rombel_id and deleted_at is null
-                order by updated_at desc nulls last limit 1) x on true
+            left join (select distinct on (anggota_rombel_id) anggota_rombel_id, sakit, izin, alpa from absensi
+                where deleted_at is null
+                order by anggota_rombel_id, updated_at desc nulls last) x on x.anggota_rombel_id = a.anggota_rombel_id
             where a.deleted_at is null and a.rombongan_belajar_id in (".implode(',', array_fill(0, count($ids), '?')).")
             order by lower(pd.nama)", $ids));
 
