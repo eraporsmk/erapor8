@@ -50,6 +50,7 @@ class KirimNilaiDapodikController extends Controller
         if ($tolak = $this->tidakBerhak()) {
             return $tolak;
         }
+        $this->matikanMemoize();
         $semester = $this->semester();
         $sekolahId = request()->user()->sekolah_id;
 
@@ -68,7 +69,9 @@ class KirimNilaiDapodikController extends Controller
                 $total = (int) $baris->sum('nilai_total');
                 $sama = (int) $baris->sum('sama');
                 $berubah = (int) $baris->sum('berubah');
-                $deskripsi = (int) $baris->sum('deskripsi_berubah');
+                $kirimDeskripsi = (bool) ($opsi[$r->rombongan_belajar_id] ?? true);
+                // CP dimatikan → perubahan deskripsi tidak dihitung (diterapkan di sini, bukan lewat JOIN di SQL).
+                $deskripsi = $kirimDeskripsi ? (int) $baris->sum('deskripsi_berubah') : 0;
                 $data = [
                     'rombongan_belajar_id' => $r->rombongan_belajar_id,
                     'nama' => $r->nama,
@@ -87,7 +90,7 @@ class KirimNilaiDapodikController extends Controller
                     // Nilai sama dengan yang terkirim, tetapi deskripsinya baru / berubah (termasuk yang dulu
                     // dikirim tanpa deskripsi).
                     'deskripsi_berubah' => $deskripsi,
-                    'kirim_deskripsi' => (bool) ($opsi[$r->rombongan_belajar_id] ?? true),
+                    'kirim_deskripsi' => $kirimDeskripsi,
                     'terakhir' => $this->waktu($baris->max('terakhir')),
                 ];
                 $data['status'] = $this->statusRombel($data);
@@ -209,6 +212,7 @@ class KirimNilaiDapodikController extends Controller
         if ($tolak = $this->tidakBerhak()) {
             return $tolak;
         }
+        $this->matikanMemoize();
         $semester = $this->semester();
         $sekolahId = request()->user()->sekolah_id;
         $rombelId = (string) request()->input('rombongan_belajar_id');
@@ -233,7 +237,7 @@ class KirimNilaiDapodikController extends Controller
             'rombongan_belajar_id' => $rombel->rombongan_belajar_id,
             'nama' => $rombel->nama,
             'kirim_deskripsi' => $kirimDeskripsi,
-            'mapel' => $mapel->map(function ($m) use ($siswa) {
+            'mapel' => $mapel->map(function ($m) use ($siswa, $kirimDeskripsi) {
                 $daftar = $siswa->get($m->pembelajaran_id, collect());
                 $total = (int) $m->nilai_total;
                 $sama = (int) $m->sama;
@@ -251,7 +255,7 @@ class KirimNilaiDapodikController extends Controller
                     'nilai_terkirim' => $sama,
                     'nilai_berubah' => $berubah,
                     'nilai_baru' => $total - $sama - $berubah,
-                    'deskripsi_berubah' => (int) $m->deskripsi_berubah,
+                    'deskripsi_berubah' => $kirimDeskripsi ? (int) $m->deskripsi_berubah : 0,
                     'terakhir' => $this->waktu($m->terakhir),
                     'berubah' => $daftar->filter(fn ($s) => $s->nilai_kirim !== null && (int) $s->nilai_kirim !== (int) $s->nilai)
                         ->map(fn ($s) => [
@@ -280,6 +284,7 @@ class KirimNilaiDapodikController extends Controller
         if ($tolak = $this->tidakBerhak()) {
             return $tolak;
         }
+        $this->matikanMemoize();
         $user = request()->user();
         $sekolahId = $user->sekolah_id;
         $semester = $this->semester();
@@ -568,6 +573,20 @@ class KirimNilaiDapodikController extends Controller
 
     private ?bool $adaTabelOpsi = null;
 
+    /**
+     * Memoize (PostgreSQL 14+) punya bug "ERROR: cache entry already complete" — terjadi di PG 16.1 pada kueri
+     * ringkasan halaman ini. Tanpa memoize hasilnya sama dan tetap cepat. Hanya berlaku untuk koneksi request ini.
+     */
+    private function matikanMemoize(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            return;
+        }
+        if ((int) DB::selectOne('SHOW server_version_num')->server_version_num >= 140000) {
+            DB::statement('SET enable_memoize = off');
+        }
+    }
+
     /** Deskripsi (CP) ikut dikirim untuk rombel ini? Bawaan: ya. */
     private function kirimDeskripsi(string $rombelId): bool
     {
@@ -615,9 +634,6 @@ class KirimNilaiDapodikController extends Controller
     private function ringkasanMapel(string $sekolahId, string $semesterId, ?string $rombelId = null): array
     {
         $saringRombel = $rombelId ? 'AND p.rombongan_belajar_id = ?' : '';
-        [$joinOpsi, $cpAktif] = $this->adaTabelOpsi()
-            ? ['LEFT JOIN dapodik_kirim_opsi o ON o.rombongan_belajar_id = p.rombongan_belajar_id', 'COALESCE(o.kirim_deskripsi, TRUE)']
-            : ['', 'TRUE'];
         $param = [$sekolahId, $semesterId, $sekolahId, $semesterId];
         if ($rombelId) {
             $param[] = $rombelId;
@@ -630,8 +646,7 @@ class KirimNilaiDapodikController extends Controller
                 COUNT(n.anggota_rombel_id) AS nilai_total,
                 SUM(CASE WHEN l.nilai IS NOT NULL AND l.nilai = n.nilai THEN 1 ELSE 0 END) AS sama,
                 SUM(CASE WHEN l.nilai IS NOT NULL AND l.nilai <> n.nilai THEN 1 ELSE 0 END) AS berubah,
-                SUM(CASE WHEN l.nilai IS NOT NULL AND l.nilai = n.nilai AND {$cpAktif}
-                    AND {$this->sqlDeskripsiBeda()} THEN 1 ELSE 0 END) AS deskripsi_berubah,
+                SUM(CASE WHEN l.nilai IS NOT NULL AND l.nilai = n.nilai AND {$this->sqlDeskripsiBeda()} THEN 1 ELSE 0 END) AS deskripsi_berubah,
                 MAX(l.dikirim_at) AS terakhir
             FROM pembelajaran p
             LEFT JOIN guru g ON g.guru_id = p.guru_id
@@ -639,7 +654,6 @@ class KirimNilaiDapodikController extends Controller
             LEFT JOIN ({$this->sqlMatev()}) m ON m.pembelajaran_id = p.pembelajaran_id
             LEFT JOIN ({$this->sqlNilai()}) n ON n.pembelajaran_id = p.pembelajaran_id
             LEFT JOIN dapodik_kirim_nilai l ON l.id_evaluasi = m.id_evaluasi AND l.anggota_rombel_id = n.anggota_rombel_id
-            {$joinOpsi}
             WHERE p.sekolah_id = ? AND p.semester_id = ? {$saringRombel}
                 AND p.deleted_at IS NULL AND p.kelompok_id IS NOT NULL AND p.no_urut IS NOT NULL
                 AND p.induk_pembelajaran_id IS NULL
