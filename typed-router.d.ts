@@ -72,6 +72,7 @@ declare module 'vue-router/auto-routes' {
     'sinkronisasi-dapodik': RouteRecordInfo<'sinkronisasi-dapodik', '/sinkronisasi/dapodik', Record<never, never>, Record<never, never>>,
     'sinkronisasi-erapor': RouteRecordInfo<'sinkronisasi-erapor', '/sinkronisasi/erapor', Record<never, never>, Record<never, never>>,
     'sinkronisasi-kirim-nilai-dapodik': RouteRecordInfo<'sinkronisasi-kirim-nilai-dapodik', '/sinkronisasi/kirim-nilai-dapodik', Record<never, never>, Record<never, never>>,
+    'sinkronisasi-kirim-nilai-dapodik-lama': RouteRecordInfo<'sinkronisasi-kirim-nilai-dapodik-lama', '/sinkronisasi/kirim-nilai-dapodik-lama', Record<never, never>, Record<never, never>>,
     'ukk-penilaian': RouteRecordInfo<'ukk-penilaian', '/ukk/penilaian', Record<never, never>, Record<never, never>>,
     'ukk-perencanaan': RouteRecordInfo<'ukk-perencanaan', '/ukk/perencanaan', Record<never, never>, Record<never, never>>,
     'unduhan': RouteRecordInfo<'unduhan', '/unduhan', Record<never, never>, Record<never, never>>,
