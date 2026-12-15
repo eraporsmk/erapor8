@@ -220,6 +220,10 @@ const display = useDisplay()
 const prosesKosong = () => ({
   tampil: false, berjalan: false, berhenti: false, konfirmasiHenti: false, judul: '', kelas: [], galat: null,
   mulai: 0, selesai: 0, pilih: null, ikuti: true, saring: 'semua',
+  // Kecepatan: jumlah nilai yang dikirim bersamaan (diatur server secara adaptif) & rata-rata respon Dapodik.
+  paralel: 5, msRespon: null,
+  // Daftar rombel & pembelajaran yang ada di Dapodik (diambil sekali di awal); null = tidak bisa dicek.
+  dapodik: null, persiapan: '', catatanDapodik: '',
 })
 const proses = ref(prosesKosong())
 const sekarang = ref(Date.now())
@@ -229,14 +233,26 @@ const buatKelas = r => reactive({
   id: r.rombongan_belajar_id, nama: r.nama, wali: r.wali_kelas || '', status: 'menunggu', tahap: 'Menunggu giliran',
   mapel: [], mulai: 0, selesai: 0,
 })
-const mulaiProses = (judul, daftar) => {
+const mulaiProses = async (judul, daftar) => {
   proses.value = { ...prosesKosong(), tampil: true, berjalan: true, judul, kelas: daftar.map(buatKelas), mulai: Date.now() }
   proses.value.pilih = proses.value.kelas[0]?.id ?? null
   sekarang.value = Date.now()
   pewaktu.resume()
+
+  // Cocokkan dulu dengan Dapodik: rombel/pembelajaran yang sudah tidak ada di sana dilewati (bukan dikirim lalu
+  // ditolak). Bila Dapodik tidak bisa ditanya, pengiriman tetap jalan seperti biasa.
+  proses.value.persiapan = 'Mencocokkan daftar rombel dengan Dapodik…'
+  try {
+    const res = await $api('/kirim-nilai-dapodik/data-dapodik', { query: { semester_id: $semester.semester_id } })
+    if (res.ok) proses.value.dapodik = markRaw({ rombel: new Set(res.rombel), pembelajaran: new Set(res.pembelajaran) })
+    else proses.value.catatanDapodik = `${res.pesan} Pengecekan rombel dilewati.`
+  } catch (error) {
+    proses.value.catatanDapodik = `${pesanGalat(error, 'Daftar rombel Dapodik tidak bisa diambil.')} Pengecekan rombel dilewati.`
+  }
+  proses.value.persiapan = ''
 }
 
-const selesaiStatus = ['ok', 'lewat', 'gagal', 'batal']
+const selesaiStatus = ['ok', 'lewat', 'gagal', 'batal', 'tidak_ada']
 const statistik = computed(() => {
   const kelas = proses.value.kelas
   const mapel = kelas.flatMap(k => k.mapel)
@@ -253,9 +269,11 @@ const statistik = computed(() => {
     kelas: kelas.length,
     kelasSelesai: kelas.filter(k => selesaiStatus.includes(k.status)).length,
     kelasGagal: kelas.filter(k => k.status === 'gagal').length,
+    kelasTidakAda: kelas.filter(k => k.status === 'tidak_ada').length,
     mapel: mapel.length,
     mapelSelesai,
     mapelGagal: mapel.filter(m => m.status === 'gagal').length,
+    mapelTidakAda: mapel.filter(m => m.status === 'tidak_ada').length,
     nilai: mapel.reduce((s, m) => s + (m.dikirim || 0), 0),
     cp: mapel.reduce((s, m) => s + (m.deskripsi || 0), 0),
     persen: kelas.length ? Math.round((bobot / kelas.length) * 100) : 0,
@@ -269,6 +287,12 @@ const formatDurasi = ms => {
 
   return j ? `${j}:${mm}:${dd}` : `${mm}:${dd}`
 }
+const kecepatan = computed(() => {
+  const detik = ((proses.value.selesai || sekarang.value) - proses.value.mulai) / 1000
+  if (detik < 3 || !statistik.value.nilai) return null
+
+  return (statistik.value.nilai / detik).toLocaleString('id-ID', { maximumFractionDigits: 1 })
+})
 const lamaBerjalan = computed(() => formatDurasi((proses.value.selesai || sekarang.value) - proses.value.mulai))
 // Perkiraan sisa: rata-rata waktu per kelas yang sudah selesai (banyak kelas) atau per mapel (satu kelas).
 const perkiraanSisa = computed(() => {
@@ -282,7 +306,8 @@ const perkiraanSisa = computed(() => {
     return formatDurasi(Math.max(0, rata * sisa - jalan))
   }
   if (kelas.length > 1) {
-    const selesai = kelas.filter(k => k.selesai && k.status !== 'batal')
+    // Kelas yang dilewati (tidak ada di Dapodik) selesai seketika → tidak dihitung supaya perkiraan tidak meleset.
+    const selesai = kelas.filter(k => k.selesai && !['batal', 'tidak_ada'].includes(k.status))
 
     return hitung(selesai, kelas.length - statistik.value.kelasSelesai, kelas.find(k => k.status === 'proses'))
   }
@@ -300,6 +325,7 @@ const keadaanProses = computed(() => {
   }
   if (proses.value.berhenti) return { teks: 'Dihentikan', warna: 'secondary', ikon: 'tabler-player-stop' }
   if (st.kelasGagal || st.mapelGagal) return { teks: 'Selesai dengan galat', warna: 'warning', ikon: 'tabler-alert-triangle' }
+  if (st.kelasTidakAda || st.mapelTidakAda) return { teks: 'Selesai, ada yang dilewati', warna: 'warning', ikon: 'tabler-cloud-off' }
 
   return { teks: 'Selesai', warna: 'success', ikon: 'tabler-circle-check' }
 })
@@ -311,9 +337,11 @@ const kalimatProses = computed(() => {
       ? `Kelas ${proses.value.kelas.indexOf(aktif) + 1} dari ${st.kelas}: ${aktif.nama} — ${aktif.tahap}`
       : `${aktif.nama} — ${aktif.tahap}`
   }
-  if (proses.value.berjalan) return 'Menyiapkan…'
+  if (proses.value.berjalan) return proses.value.persiapan || 'Menyiapkan…'
+  const lewat = [st.kelasTidakAda && `${st.kelasTidakAda} kelas`, st.mapelTidakAda && `${st.mapelTidakAda} mapel`].filter(Boolean)
 
   return `${st.nilai} nilai terkirim${st.cp ? ` (${st.cp} dengan CP)` : ''} dari ${st.kelasSelesai} kelas dalam ${lamaBerjalan.value}.`
+    + (lewat.length ? ` ${lewat.join(' & ')} dilewati karena tidak ada di Dapodik.` : '')
 })
 const kartuStatistik = computed(() => {
   const st = statistik.value
@@ -334,6 +362,7 @@ const gayaKelasProses = {
   lewat: { teks: 'Tanpa perubahan', warna: 'success', ikon: 'tabler-circle-check' },
   gagal: { teks: 'Ada galat', warna: 'error', ikon: 'tabler-alert-circle' },
   batal: { teks: 'Dibatalkan', warna: 'secondary', ikon: 'tabler-player-stop' },
+  tidak_ada: { teks: 'Tidak ada di Dapodik', warna: 'warning', ikon: 'tabler-cloud-off' },
 }
 const ikonLangkah = {
   menunggu: { ikon: 'tabler-clock', warna: 'secondary' },
@@ -341,9 +370,11 @@ const ikonLangkah = {
   lewat: { ikon: 'tabler-circle-check', warna: 'success' },
   gagal: { ikon: 'tabler-alert-circle', warna: 'error' },
   batal: { ikon: 'tabler-player-stop', warna: 'secondary' },
+  tidak_ada: { ikon: 'tabler-cloud-off', warna: 'warning' },
 }
 const daftarKelasProses = computed(() => proses.value.kelas.filter(k => proses.value.saring === 'semua'
   || (proses.value.saring === 'gagal' && k.status === 'gagal')
+  || (proses.value.saring === 'tidak_ada' && (k.status === 'tidak_ada' || k.mapel.some(m => m.status === 'tidak_ada')))
   || (proses.value.saring === 'selesai' && ['ok', 'lewat'].includes(k.status))
   || (proses.value.saring === 'sisa' && ['menunggu', 'proses'].includes(k.status))))
 const kelasDipilih = computed(() => proses.value.kelas.find(k => k.id === proses.value.pilih) || proses.value.kelas[0])
@@ -366,12 +397,23 @@ const kirimKelas = async (r, semua, hanyaMapel = null) => {
   kelas.mulai = Date.now()
   kelas.tahap = 'Menyiapkan…'
   if (proses.value.ikuti) proses.value.pilih = kelas.id
+  const dapodik = proses.value.dapodik
+  if (dapodik && !dapodik.rombel.has(kelas.id)) {
+    kelas.status = 'tidak_ada'
+    kelas.tahap = 'Rombel ini tidak ada di Dapodik, jadi dilewati. Periksa di Dapodik; bila memang sudah dihapus di sana, hapus/perbaiki juga di e-Rapor.'
+    kelas.selesai = Date.now()
+
+    return true
+  }
   const akhiri = () => {
     kelas.selesai = Date.now()
     if (kelas.status !== 'proses') return
     if (kelas.mapel.some(m => m.status === 'gagal')) kelas.status = 'gagal'
     else if (kelas.mapel.some(m => m.status === 'batal')) kelas.status = 'batal'
-    else kelas.status = nilaiKelas(kelas) || kelas.mapel.some(m => m.status === 'ok') ? 'ok' : 'lewat'
+    else if (kelas.mapel.length && kelas.mapel.every(m => m.status === 'tidak_ada')) {
+      kelas.status = 'tidak_ada'
+      kelas.tahap = 'Mapel kelas ini tidak ada di Dapodik, jadi dilewati.'
+    } else kelas.status = nilaiKelas(kelas) || kelas.mapel.some(m => m.status === 'ok') ? 'ok' : 'lewat'
   }
   try {
     if (r.matev_kurang > 0) {
@@ -388,10 +430,16 @@ const kirimKelas = async (r, semua, hanyaMapel = null) => {
     // Mapel tanpa nilai tidak dikirim (mata evaluasi kosong tidak berguna & sering ditolak Dapodik).
     const target = detail.mapel.filter(m => m.nilai_total > 0 && (hanyaMapel ? m.pembelajaran_id === hanyaMapel
       : semua || jumlahPerubahan(m) > 0))
-    kelas.mapel = target.map(m => reactive({
-      id: m.pembelajaran_id, nama: m.nama, guru: m.guru, total: semua ? m.nilai_total : jumlahPerubahan(m) || m.nilai_total,
-      ada_matev: !!m.id_evaluasi, status: 'menunggu', dikirim: 0, deskripsi: 0, pesanDeskripsi: '', pesan: '', mulai: 0, selesai: 0,
-    }))
+    kelas.mapel = target.map(m => {
+      const tidakAda = dapodik && !dapodik.pembelajaran.has(m.pembelajaran_id)
+
+      return reactive({
+        id: m.pembelajaran_id, nama: m.nama, guru: m.guru, total: semua ? m.nilai_total : jumlahPerubahan(m) || m.nilai_total,
+        ada_matev: !!m.id_evaluasi, status: tidakAda ? 'tidak_ada' : 'menunggu', dikirim: 0, deskripsi: 0, pesanDeskripsi: '',
+        pesan: tidakAda ? 'Pembelajaran ini tidak ada di Dapodik, jadi dilewati. Periksa di Dapodik atau perbaiki di e-Rapor.' : '',
+        mulai: 0, selesai: 0,
+      })
+    })
     if (!kelas.mapel.length) {
       kelas.tahap = 'Tidak ada perubahan untuk dikirim.'
       akhiri()
@@ -399,6 +447,7 @@ const kirimKelas = async (r, semua, hanyaMapel = null) => {
       return true
     }
     for (const [i, m] of kelas.mapel.entries()) {
+      if (m.status === 'tidak_ada') continue
       if (proses.value.berhenti) {
         m.status = 'batal'
         m.pesan = 'Dihentikan sebelum dikirim.'
@@ -421,8 +470,10 @@ const kirimKelas = async (r, semua, hanyaMapel = null) => {
         do {
           res = await $api('/kirim-nilai-dapodik/kirim', {
             method: 'POST',
-            body: { pembelajaran_id: m.id, semua, lewati, semester_id: $semester.semester_id },
+            body: { pembelajaran_id: m.id, semua, lewati, paralel: proses.value.paralel, semester_id: $semester.semester_id },
           })
+          if (res.paralel) proses.value.paralel = res.paralel
+          if (res.ms_respon) proses.value.msRespon = res.ms_respon
           lewati = res.lewati
           dikirim += res.dikirim
           m.deskripsi += res.deskripsi || 0
@@ -485,13 +536,13 @@ const hentikanProses = () => {
 }
 
 const kirimSatuKelas = async (r, semua = false) => {
-  mulaiProses(`${semua ? 'Kirim ulang semua nilai' : jumlahPerubahan(r) && r.status !== 'belum' ? 'Kirim ulang perubahan' : 'Kirim nilai'} · ${r.nama}`, [r])
+  await mulaiProses(`${semua ? 'Kirim ulang semua nilai' : jumlahPerubahan(r) && r.status !== 'belum' ? 'Kirim ulang perubahan' : 'Kirim nilai'} · ${r.nama}`, [r])
   await kirimKelas(r, semua)
   await selesaiProses()
 }
 
 const kirimSatuMapel = async (r, m) => {
-  mulaiProses(`Kirim ${m.nama} · ${r.nama}`, [r])
+  await mulaiProses(`Kirim ${m.nama} · ${r.nama}`, [r])
   await kirimKelas(r, true, m.pembelajaran_id)
   await selesaiProses()
 }
@@ -500,7 +551,7 @@ const konfirmasiSemua = ref(false)
 const kirimSemuaKelas = async () => {
   konfirmasiSemua.value = false
   const antrean = (data.value?.rombel || []).filter(perluKirim)
-  mulaiProses(`Kirim ${antrean.length} kelas yang belum / berubah`, antrean)
+  await mulaiProses(`Kirim ${antrean.length} kelas yang belum / berubah`, antrean)
   for (const r of antrean) {
     if (!(await kirimKelas(r, false))) break
   }
@@ -998,6 +1049,9 @@ onBeforeRouteLeave(() => !proses.value.berjalan
                 <VIcon icon="tabler-clock" size="14" class="me-1" />{{ lamaBerjalan }}
                 <template v-if="perkiraanSisa"> · sisa ± {{ perkiraanSisa }}</template>
               </div>
+              <div v-if="kecepatan" class="text-caption text-medium-emphasis text-no-wrap">
+                <VIcon icon="tabler-bolt" size="14" class="me-1" />{{ kecepatan }} nilai/detik
+              </div>
             </div>
           </div>
 
@@ -1009,6 +1063,18 @@ onBeforeRouteLeave(() => !proses.value.berjalan
           <div class="d-sm-none text-caption text-medium-emphasis mt-1">
             <VIcon icon="tabler-clock" size="14" class="me-1" />{{ lamaBerjalan }}
             <template v-if="perkiraanSisa"> · sisa ± {{ perkiraanSisa }}</template>
+            <template v-if="kecepatan"> · {{ kecepatan }} nilai/detik</template>
+          </div>
+          <div v-if="proses.catatanDapodik" class="info-kecepatan text-warning mt-2">
+            <VIcon icon="tabler-alert-triangle" size="16" class="me-1" />{{ proses.catatanDapodik }}
+          </div>
+          <div v-if="proses.msRespon" class="info-kecepatan mt-2">
+            <VIcon icon="tabler-gauge" size="16" class="me-1" />
+            Respon Dapodik ± {{ proses.msRespon.toLocaleString('id-ID') }} ms per kelompok ·
+            {{ proses.paralel }} nilai dikirim bersamaan (menyesuaikan otomatis)
+            <span v-if="proses.msRespon > 1500" class="text-warning">
+              — Dapodik menjawab lambat; kecepatan terutama ditentukan oleh komputer/jaringan Dapodik.
+            </span>
           </div>
 
           <div class="grid-statistik mt-4">
@@ -1043,6 +1109,10 @@ onBeforeRouteLeave(() => !proses.value.berjalan
                   <VChip value="selesai" size="small" label variant="outlined">Selesai</VChip>
                   <VChip value="gagal" size="small" label variant="outlined" :color="statistik.kelasGagal ? 'error' : undefined">
                     Galat {{ statistik.kelasGagal }}
+                  </VChip>
+                  <VChip v-if="statistik.kelasTidakAda || statistik.mapelTidakAda" value="tidak_ada" size="small" label
+                    variant="outlined" color="warning">
+                    Tidak ada di Dapodik
                   </VChip>
                 </VChipGroup>
               </div>
@@ -1122,7 +1192,8 @@ onBeforeRouteLeave(() => !proses.value.berjalan
                         <span class="text-caption text-disabled">{{ mi + 1 }}.</span>
                         <span class="text-body-2 font-weight-medium text-high-emphasis">{{ m.nama }}</span>
                       </div>
-                      <div v-if="m.pesan" class="text-caption" :class="m.status === 'gagal' ? 'text-error' : 'text-medium-emphasis'">
+                      <div v-if="m.pesan" class="text-caption"
+                        :class="m.status === 'gagal' ? 'text-error' : m.status === 'tidak_ada' ? 'text-warning' : 'text-medium-emphasis'">
                         {{ m.pesan }}
                       </div>
                       <div v-else-if="m.status === 'menunggu'" class="text-caption text-disabled">Menunggu</div>
@@ -1321,6 +1392,11 @@ onBeforeRouteLeave(() => !proses.value.berjalan
 
 .lh-1 { line-height: 1.2; }
 
+.info-kecepatan {
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  font-size: 0.8125rem;
+}
+
 .badan-proses { block-size: min(56vh, 580px); }
 
 .tata-proses {
@@ -1398,6 +1474,11 @@ onBeforeRouteLeave(() => !proses.value.berjalan
 
 .status-batal { opacity: 0.6; }
 
+.status-tidak_ada .nomor-antrean {
+  background: rgba(var(--v-theme-warning), 0.16);
+  color: rgb(var(--v-theme-warning));
+}
+
 .baris-mapel {
   display: flex;
   align-items: flex-start;
@@ -1409,6 +1490,7 @@ onBeforeRouteLeave(() => !proses.value.berjalan
 
 .mapel-proses { background: rgba(var(--v-theme-primary), 0.06); }
 .mapel-gagal { background: rgba(var(--v-theme-error), 0.05); }
+.mapel-tidak_ada { background: rgba(var(--v-theme-warning), 0.05); }
 .mapel-menunggu { opacity: 0.7; }
 
 .ikon-mapel {

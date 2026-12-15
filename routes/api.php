@@ -65,6 +65,7 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::get('/', [KirimNilaiDapodikController::class, 'index']);
         Route::post('/cek-koneksi', [KirimNilaiDapodikController::class, 'cekKoneksi']);
         Route::get('/rombel', [KirimNilaiDapodikController::class, 'rombel']);
+        Route::get('/data-dapodik', [KirimNilaiDapodikController::class, 'dataDapodik']);
         Route::post('/kirim', [KirimNilaiDapodikController::class, 'kirim']);
         Route::post('/opsi-deskripsi', [KirimNilaiDapodikController::class, 'opsiDeskripsi']);
     });

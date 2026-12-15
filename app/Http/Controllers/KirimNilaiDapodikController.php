@@ -41,8 +41,18 @@ class KirimNilaiDapodikController extends Controller
     /** Lama maksimal satu panggilan kirim mengirim nilai; aman di bawah request_terminate_timeout 60 dtk. */
     protected int $batasDetik = 40;
 
-    /** Jumlah nilai yang dikirim bersamaan ke Dapodik. Cukup cepat tanpa membebani server Dapodik sekolah. */
+    /**
+     * Jumlah nilai yang dikirim bersamaan ke Dapodik: mulai dari $paralel, lalu ADAPTIF — dicoba naik 2, dan hanya
+     * dipertahankan bila nilai yang masuk per detik benar-benar bertambah (Dapodik asli sering memproses berurutan:
+     * menambah kiriman bersamaan hanya membuatnya lebih lambat menjawab, tidak lebih cepat). Turun bila Dapodik menolak
+     * karena sibuk atau mendadak jauh lebih lambat. Tidak pernah melebihi $paralelMaks supaya server Dapodik sekolah
+     * tidak terbebani. Nilai terakhir dikembalikan ke halaman untuk panggilan berikutnya.
+     */
     protected int $paralel = 5;
+
+    protected int $paralelMin = 2;
+
+    protected int $paralelMaks = 12;
 
     /** GET api/kirim-nilai-dapodik — pengaturan koneksi tersimpan + ringkasan kiriman per rombel. */
     public function index()
@@ -204,6 +214,53 @@ class KirimNilaiDapodikController extends Controller
                 'npsn' => $dataSekolah->npsn ?? $sekolah->npsn,
             ],
         ]));
+    }
+
+    /**
+     * GET api/kirim-nilai-dapodik/data-dapodik — daftar id rombel & pembelajaran yang ADA di Dapodik (getRombonganBelajar).
+     * Dipanggil sekali di awal pengiriman: rombel/pembelajaran yang tidak ada di Dapodik (mis. sudah dihapus di sana)
+     * dilewati dengan keterangan, bukan dikirim lalu ditolak. Bila Dapodik tidak bisa ditanya, ok=false dan halaman
+     * tetap mengirim seperti biasa (tanpa pengecekan ini).
+     */
+    public function dataDapodik()
+    {
+        if ($tolak = $this->tidakBerhak()) {
+            return $tolak;
+        }
+        $user = request()->user();
+        $semester = $this->semester();
+        $url = get_setting('url_dapodik', $user->sekolah_id);
+        $token = get_setting('token_dapodik', $user->sekolah_id);
+        if (!$url || !$token) {
+            return response()->json(['ok' => false, 'pesan' => 'Pengaturan koneksi Dapodik belum disimpan.']);
+        }
+        try {
+            $response = Http::withToken($token)->acceptJson()->connectTimeout(5)->timeout(60)
+                ->get($url.'/WebService/getRombonganBelajar?npsn='.$user->sekolah->npsn.'&semester_id='.$semester->semester_id);
+        } catch (ConnectionException $e) {
+            return response()->json(['ok' => false, 'pesan' => 'Dapodik tidak bisa dihubungi untuk mengambil daftar rombel.']);
+        } catch (\Throwable $e) {
+            return response()->json(['ok' => false, 'pesan' => 'Daftar rombel Dapodik tidak bisa diambil: '.$e->getMessage()]);
+        }
+        $body = $this->bacaJson($response);
+        if (!$response->successful() || !is_array($body->rows ?? null)) {
+            return response()->json(['ok' => false, 'pesan' => 'Daftar rombel Dapodik tidak bisa dibaca: '
+                .($this->pesanDapodik($response, $body) ?: 'HTTP '.$response->status())]);
+        }
+        $rombel = [];
+        $pembelajaran = [];
+        foreach ($body->rows as $r) {
+            $rombel[] = $r->rombongan_belajar_id ?? null;
+            foreach ($r->pembelajaran ?? [] as $p) {
+                $pembelajaran[] = $p->pembelajaran_id ?? null;
+            }
+        }
+
+        return response()->json([
+            'ok' => true,
+            'rombel' => array_values(array_filter($rombel)),
+            'pembelajaran' => array_values(array_filter($pembelajaran)),
+        ]);
     }
 
     /** GET api/kirim-nilai-dapodik/rombel?rombongan_belajar_id= — rincian per mapel + daftar siswa yang baru/berubah. */
@@ -418,12 +475,16 @@ class KirimNilaiDapodikController extends Controller
             return $res instanceof Response && $res->successful() && ($this->bacaJson($res)->success ?? false);
         };
         // Satu nilai, berurutan. Bila ditolak padahal berdeskripsi, dicoba sekali lagi tanpa deskripsi.
-        // Mengembalikan [Response|null, terkirim dengan deskripsi?]; melempar bila koneksi terputus.
+        // Mengembalikan [Response, terkirim dengan deskripsi?, tadi ditolak karena sibuk?]; melempar bila terputus.
         $kirimSatu = function ($n) use ($http, $urlNilai, $isi, $diterima, &$pakaiDeskripsi, &$tolakDeskripsi, &$pesanDeskripsi) {
             $adaDeskripsi = $pakaiDeskripsi && $n->deskripsi !== null;
             $res = $http()->post($urlNilai, $isi($n, $adaDeskripsi));
-            if ($diterima($res) || !$adaDeskripsi) {
-                return [$res, $adaDeskripsi && $diterima($res)];
+            // Diterima saat diulang dengan isi yang sama → tadi ditolak karena Dapodik sibuk (bukan karena datanya).
+            if ($diterima($res)) {
+                return [$res, $adaDeskripsi, true];
+            }
+            if (!$adaDeskripsi) {
+                return [$res, false, false];
             }
             $tanpa = $http()->post($urlNilai, $isi($n, false));
             if ($diterima($tanpa)) {
@@ -433,22 +494,37 @@ class KirimNilaiDapodikController extends Controller
                 }
             }
 
-            return [$tanpa, false];
+            return [$tanpa, false, false];
         };
 
-        // Kirim PARALEL per kelompok ($paralel nilai sekaligus): waktu tunggu jaringan tidak lagi dijumlahkan satu
-        // per satu. Dapodik tidak dibanjiri karena satu kelompok selesai dulu sebelum kelompok berikutnya.
-        foreach ($kirim->chunk($this->paralel) as $kelompok) {
+        // Kirim PARALEL per kelompok: waktu tunggu jaringan tidak lagi dijumlahkan satu per satu. Dapodik tidak
+        // dibanjiri karena satu kelompok selesai dulu sebelum kelompok berikutnya, dan besar kelompok menyesuaikan.
+        $paralel = max($this->paralelMin, min($this->paralelMaks, (int) request()->input('paralel', $this->paralel)));
+        $acuanMs = null;     // waktu kelompok penuh tercepat — acuan "Dapodik sedang lancar"
+        $lajuLama = null;    // nilai/detik sebelum dicoba naik
+        $mencobaNaik = false;
+        $mentok = false;     // menaikkan tidak menambah laju → jangan coba naik lagi di panggilan ini
+        $totalMs = 0;
+        $jumlahKelompok = 0;
+        $daftar = $kirim->values();
+        $mulaiKirim = microtime(true);
+        while ($diproses < $daftar->count()) {
             // Berhenti rapi sebelum batas waktu PHP-FPM (60 dtk di VPS); halaman memanggil lagi untuk sisanya.
             if ($diproses > 0 && microtime(true) > $batas) {
                 $sisa = $kirim->count() - $diproses;
                 break;
             }
+            $kelompok = $daftar->slice($diproses, $paralel);
             $pakai = $pakaiDeskripsi;
+            $t0 = microtime(true);
             $hasil = Http::pool(fn (Pool $pool) => $kelompok->map(fn ($n) => $pool->as($n->anggota_rombel_id)
                 ->withToken($token)->acceptJson()->connectTimeout(5)->timeout(30)
                 ->post($urlNilai, $isi($n, $pakai)))->all());
+            $ms = (microtime(true) - $t0) * 1000;
+            $totalMs += $ms;
+            $jumlahKelompok++;
             $ulang = [];
+            $sibuk = 0;
             foreach ($kelompok as $n) {
                 $diproses++;
                 $res = $hasil[$n->anggota_rombel_id] ?? null;
@@ -471,7 +547,8 @@ class KirimNilaiDapodikController extends Controller
                 $pakaiIni = false;
                 if (!$terputus) {
                     try {
-                        [$res, $pakaiIni] = $kirimSatu($n);
+                        [$res, $pakaiIni, $sementara] = $kirimSatu($n);
+                        $sibuk += $sementara ? 1 : 0;
                     } catch (\Throwable $e) {
                         $terputus = true;
                         $pesanGagal ??= 'Koneksi ke Dapodik terputus: '.$e->getMessage();
@@ -489,6 +566,33 @@ class KirimNilaiDapodikController extends Controller
                 $gagal += $kirim->count() - $diproses;
                 $diproses = $kirim->count();
                 break;
+            }
+
+            // Atur besar kelompok berikutnya (hanya dinilai dari kelompok penuh):
+            // - ditolak karena sibuk (berhasil saat diulang) atau jauh lebih lambat dari biasanya → turun separuh;
+            // - baru saja dinaikkan tapi laju tidak bertambah ≥15% → kembali turun 2 dan berhenti mencoba naik;
+            // - selain itu coba naik 2.
+            if ($sibuk > 0) {
+                $paralel = max($this->paralelMin, intdiv($paralel, 2));
+                $mencobaNaik = false;
+            } elseif ($kelompok->count() === $paralel) {
+                $laju = $paralel / max($ms, 1);
+                $lambat = $acuanMs !== null && $ms > $acuanMs * 2.5 * $paralel / $this->paralel;
+                $acuanMs = $acuanMs === null ? $ms * $this->paralel / $paralel : min($acuanMs, $ms * $this->paralel / $paralel);
+                if ($lambat) {
+                    $paralel = max($this->paralelMin, intdiv($paralel, 2));
+                    $mencobaNaik = false;
+                } elseif ($mencobaNaik && $laju < $lajuLama * 1.15) {
+                    $paralel = max($this->paralelMin, $paralel - 2);
+                    $mencobaNaik = false;
+                    $mentok = true;
+                } elseif (!$mentok && $paralel < $this->paralelMaks) {
+                    $lajuLama = $laju;
+                    $paralel = min($this->paralelMaks, $paralel + 2);
+                    $mencobaNaik = true;
+                } else {
+                    $mencobaNaik = false;
+                }
             }
         }
         $this->catat($berhasil, $matev, $pembelajaran, $sekolahId, $semester->semester_id);
@@ -509,6 +613,10 @@ class KirimNilaiDapodikController extends Controller
             'gagal' => $gagal,
             'sisa' => $sisa,
             'lewati' => $lewati + $diproses,
+            // Untuk panggilan berikutnya & info kecepatan di halaman.
+            'paralel' => $paralel,
+            'ms_respon' => $jumlahKelompok ? (int) round($totalMs / $jumlahKelompok) : null,
+            'detik' => round(microtime(true) - $mulaiKirim, 1),
             'dilewati' => $nilai->count() - $kirim->count(),
             'pesan' => $pesanGagal,
             'saran' => $pesanGagal ? $this->saran($terputus ? 'koneksi' : $pesanGagal, $url) : null,
