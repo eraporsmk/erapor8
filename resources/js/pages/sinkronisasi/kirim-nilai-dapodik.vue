@@ -1,4 +1,6 @@
 <script setup>
+import { useDisplay } from 'vuetify'
+
 /**
  * Sinkronisasi → Kirim Nilai ke Dapodik (versi baru). Backend: KirimNilaiDapodikController.
  * - Pengaturan koneksi tidak pernah dikosongkan saat tes gagal; galat Dapodik + saran + IP server ditampilkan.
@@ -212,26 +214,165 @@ const statusMapel = m => {
 }
 
 // ── Pengiriman (dengan progres) ───────────────────────────────────────────────────────────────────────────────
-const proses = ref({ tampil: false, berjalan: false, berhenti: false, judul: '', kelas: [], galat: null })
-const totalLangkah = computed(() => proses.value.kelas.reduce((s, k) => s + k.mapel.length, 0))
-const langkahSelesai = computed(() => proses.value.kelas.reduce((s, k) => s + k.mapel.filter(m => m.status !== 'menunggu' && m.status !== 'proses').length, 0))
-const ringkasProses = computed(() => {
-  const semua = proses.value.kelas.flatMap(k => k.mapel)
+// Satu dialog untuk kirim satu mapel, satu kelas, maupun banyak kelas sekaligus. Semua kelas dalam antrean langsung
+// tampil (menunggu → mengirim → selesai/gagal) supaya operator tahu posisi proses, sisa kelas, dan perkiraan waktunya.
+const display = useDisplay()
+const prosesKosong = () => ({
+  tampil: false, berjalan: false, berhenti: false, konfirmasiHenti: false, judul: '', kelas: [], galat: null,
+  mulai: 0, selesai: 0, pilih: null, ikuti: true, saring: 'semua',
+})
+const proses = ref(prosesKosong())
+const sekarang = ref(Date.now())
+const pewaktu = useIntervalFn(() => { sekarang.value = Date.now() }, 1000, { immediate: false })
+
+const buatKelas = r => reactive({
+  id: r.rombongan_belajar_id, nama: r.nama, wali: r.wali_kelas || '', status: 'menunggu', tahap: 'Menunggu giliran',
+  mapel: [], mulai: 0, selesai: 0,
+})
+const mulaiProses = (judul, daftar) => {
+  proses.value = { ...prosesKosong(), tampil: true, berjalan: true, judul, kelas: daftar.map(buatKelas), mulai: Date.now() }
+  proses.value.pilih = proses.value.kelas[0]?.id ?? null
+  sekarang.value = Date.now()
+  pewaktu.resume()
+}
+
+const selesaiStatus = ['ok', 'lewat', 'gagal', 'batal']
+const statistik = computed(() => {
+  const kelas = proses.value.kelas
+  const mapel = kelas.flatMap(k => k.mapel)
+  const mapelSelesai = mapel.filter(m => !['menunggu', 'proses'].includes(m.status)).length
+  // Persen per kelas: kelas selesai = 1, kelas berjalan = bagian mapelnya yang selesai.
+  const bobot = kelas.reduce((s, k) => {
+    if (selesaiStatus.includes(k.status)) return s + 1
+    if (k.status !== 'proses' || !k.mapel.length) return s
+
+    return s + k.mapel.filter(m => !['menunggu', 'proses'].includes(m.status)).length / k.mapel.length
+  }, 0)
 
   return {
-    dikirim: semua.reduce((s, m) => s + (m.dikirim || 0), 0),
-    gagal: semua.filter(m => m.status === 'gagal').length,
+    kelas: kelas.length,
+    kelasSelesai: kelas.filter(k => selesaiStatus.includes(k.status)).length,
+    kelasGagal: kelas.filter(k => k.status === 'gagal').length,
+    mapel: mapel.length,
+    mapelSelesai,
+    mapelGagal: mapel.filter(m => m.status === 'gagal').length,
+    nilai: mapel.reduce((s, m) => s + (m.dikirim || 0), 0),
+    cp: mapel.reduce((s, m) => s + (m.deskripsi || 0), 0),
+    persen: kelas.length ? Math.round((bobot / kelas.length) * 100) : 0,
   }
 })
+const formatDurasi = ms => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  const j = Math.floor(s / 3600)
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0')
+  const dd = String(s % 60).padStart(2, '0')
 
-const mulaiProses = judul => {
-  proses.value = { tampil: true, berjalan: true, berhenti: false, judul, kelas: [], galat: null }
+  return j ? `${j}:${mm}:${dd}` : `${mm}:${dd}`
 }
+const lamaBerjalan = computed(() => formatDurasi((proses.value.selesai || sekarang.value) - proses.value.mulai))
+// Perkiraan sisa: rata-rata waktu per kelas yang sudah selesai (banyak kelas) atau per mapel (satu kelas).
+const perkiraanSisa = computed(() => {
+  if (!proses.value.berjalan) return null
+  const kelas = proses.value.kelas
+  const hitung = (daftar, sisa, berjalan) => {
+    if (!daftar.length) return null
+    const rata = daftar.reduce((s, x) => s + (x.selesai - x.mulai), 0) / daftar.length
+    const jalan = berjalan?.mulai ? sekarang.value - berjalan.mulai : 0
+
+    return formatDurasi(Math.max(0, rata * sisa - jalan))
+  }
+  if (kelas.length > 1) {
+    const selesai = kelas.filter(k => k.selesai && k.status !== 'batal')
+
+    return hitung(selesai, kelas.length - statistik.value.kelasSelesai, kelas.find(k => k.status === 'proses'))
+  }
+  const mapel = kelas[0]?.mapel || []
+
+  return hitung(mapel.filter(m => m.selesai), mapel.filter(m => ['menunggu', 'proses'].includes(m.status)).length,
+    mapel.find(m => m.status === 'proses'))
+})
+const keadaanProses = computed(() => {
+  const st = statistik.value
+  if (proses.value.berjalan) {
+    return proses.value.berhenti
+      ? { teks: 'Menghentikan…', warna: 'warning', ikon: 'tabler-player-pause' }
+      : { teks: 'Sedang mengirim', warna: 'primary', ikon: 'tabler-loader-2', putar: true }
+  }
+  if (proses.value.berhenti) return { teks: 'Dihentikan', warna: 'secondary', ikon: 'tabler-player-stop' }
+  if (st.kelasGagal || st.mapelGagal) return { teks: 'Selesai dengan galat', warna: 'warning', ikon: 'tabler-alert-triangle' }
+
+  return { teks: 'Selesai', warna: 'success', ikon: 'tabler-circle-check' }
+})
+const kalimatProses = computed(() => {
+  const st = statistik.value
+  const aktif = proses.value.kelas.find(k => k.status === 'proses')
+  if (proses.value.berjalan && aktif) {
+    return st.kelas > 1
+      ? `Kelas ${proses.value.kelas.indexOf(aktif) + 1} dari ${st.kelas}: ${aktif.nama} — ${aktif.tahap}`
+      : `${aktif.nama} — ${aktif.tahap}`
+  }
+  if (proses.value.berjalan) return 'Menyiapkan…'
+
+  return `${st.nilai} nilai terkirim${st.cp ? ` (${st.cp} dengan CP)` : ''} dari ${st.kelasSelesai} kelas dalam ${lamaBerjalan.value}.`
+})
+const kartuStatistik = computed(() => {
+  const st = statistik.value
+
+  return [
+    { judul: 'Kelas', nilai: `${st.kelasSelesai}/${st.kelas}`, ikon: 'tabler-school', warna: 'primary' },
+    { judul: 'Mapel', nilai: `${st.mapelSelesai}/${st.mapel}`, ikon: 'tabler-books', warna: 'info' },
+    { judul: 'Nilai terkirim', nilai: st.nilai, ikon: 'tabler-send', warna: 'success' },
+    { judul: 'Dengan CP', nilai: st.cp, ikon: 'tabler-file-description', warna: 'secondary' },
+    { judul: 'Gagal', nilai: st.mapelGagal + (st.kelasGagal && !st.mapelGagal ? st.kelasGagal : 0), ikon: 'tabler-alert-circle', warna: st.mapelGagal || st.kelasGagal ? 'error' : 'secondary' },
+  ]
+})
+
+const gayaKelasProses = {
+  menunggu: { teks: 'Menunggu', warna: 'secondary', ikon: 'tabler-clock' },
+  proses: { teks: 'Mengirim', warna: 'primary', ikon: 'tabler-loader-2' },
+  ok: { teks: 'Terkirim', warna: 'success', ikon: 'tabler-circle-check' },
+  lewat: { teks: 'Tanpa perubahan', warna: 'success', ikon: 'tabler-circle-check' },
+  gagal: { teks: 'Ada galat', warna: 'error', ikon: 'tabler-alert-circle' },
+  batal: { teks: 'Dibatalkan', warna: 'secondary', ikon: 'tabler-player-stop' },
+}
+const ikonLangkah = {
+  menunggu: { ikon: 'tabler-clock', warna: 'secondary' },
+  ok: { ikon: 'tabler-circle-check', warna: 'success' },
+  lewat: { ikon: 'tabler-circle-check', warna: 'success' },
+  gagal: { ikon: 'tabler-alert-circle', warna: 'error' },
+  batal: { ikon: 'tabler-player-stop', warna: 'secondary' },
+}
+const daftarKelasProses = computed(() => proses.value.kelas.filter(k => proses.value.saring === 'semua'
+  || (proses.value.saring === 'gagal' && k.status === 'gagal')
+  || (proses.value.saring === 'selesai' && ['ok', 'lewat'].includes(k.status))
+  || (proses.value.saring === 'sisa' && ['menunggu', 'proses'].includes(k.status))))
+const kelasDipilih = computed(() => proses.value.kelas.find(k => k.id === proses.value.pilih) || proses.value.kelas[0])
+const pilihKelasProses = k => {
+  proses.value.pilih = k.id
+  proses.value.ikuti = !proses.value.berjalan || k.status === 'proses'
+}
+const ikutiProses = () => {
+  proses.value.ikuti = true
+  const aktif = proses.value.kelas.find(k => k.status === 'proses')
+  if (aktif) proses.value.pilih = aktif.id
+}
+const nilaiKelas = k => k.mapel.reduce((s, m) => s + (m.dikirim || 0), 0)
+const persenKelas = k => (k.mapel.length ? persen(k.mapel.filter(m => !['menunggu', 'proses'].includes(m.status)).length, k.mapel.length) : 0)
 
 /** Satu kelas: siapkan mata evaluasi bila perlu, lalu kirim per mapel. Mengembalikan false bila harus berhenti. */
 const kirimKelas = async (r, semua, hanyaMapel = null) => {
-  const kelas = reactive({ nama: r.nama, tahap: 'Menyiapkan…', mapel: [] })
-  proses.value.kelas.push(kelas)
+  const kelas = proses.value.kelas.find(k => k.id === r.rombongan_belajar_id)
+  kelas.status = 'proses'
+  kelas.mulai = Date.now()
+  kelas.tahap = 'Menyiapkan…'
+  if (proses.value.ikuti) proses.value.pilih = kelas.id
+  const akhiri = () => {
+    kelas.selesai = Date.now()
+    if (kelas.status !== 'proses') return
+    if (kelas.mapel.some(m => m.status === 'gagal')) kelas.status = 'gagal'
+    else if (kelas.mapel.some(m => m.status === 'batal')) kelas.status = 'batal'
+    else kelas.status = nilaiKelas(kelas) || kelas.mapel.some(m => m.status === 'ok') ? 'ok' : 'lewat'
+  }
   try {
     if (r.matev_kurang > 0) {
       kelas.tahap = 'Membuat mata evaluasi…'
@@ -247,24 +388,30 @@ const kirimKelas = async (r, semua, hanyaMapel = null) => {
     // Mapel tanpa nilai tidak dikirim (mata evaluasi kosong tidak berguna & sering ditolak Dapodik).
     const target = detail.mapel.filter(m => m.nilai_total > 0 && (hanyaMapel ? m.pembelajaran_id === hanyaMapel
       : semua || jumlahPerubahan(m) > 0))
-    kelas.mapel = target.map(m => ({ id: m.pembelajaran_id, nama: m.nama, ada_matev: !!m.id_evaluasi, status: 'menunggu', dikirim: 0, deskripsi: 0, pesanDeskripsi: '', pesan: '' }))
+    kelas.mapel = target.map(m => reactive({
+      id: m.pembelajaran_id, nama: m.nama, guru: m.guru, total: semua ? m.nilai_total : jumlahPerubahan(m) || m.nilai_total,
+      ada_matev: !!m.id_evaluasi, status: 'menunggu', dikirim: 0, deskripsi: 0, pesanDeskripsi: '', pesan: '', mulai: 0, selesai: 0,
+    }))
     if (!kelas.mapel.length) {
       kelas.tahap = 'Tidak ada perubahan untuk dikirim.'
+      akhiri()
 
       return true
     }
-    kelas.tahap = 'Mengirim…'
-    for (const m of kelas.mapel) {
+    for (const [i, m] of kelas.mapel.entries()) {
       if (proses.value.berhenti) {
         m.status = 'batal'
+        m.pesan = 'Dihentikan sebelum dikirim.'
         continue
       }
+      kelas.tahap = `Mengirim mapel ${i + 1} dari ${kelas.mapel.length}: ${m.nama}`
       if (!m.ada_matev) {
         m.status = 'gagal'
         m.pesan = 'Mata evaluasi belum ada. Coba Generate ulang di halaman lama atau periksa mapping mapel.'
         continue
       }
       m.status = 'proses'
+      m.mulai = Date.now()
       try {
         // Server berhenti sendiri sebelum batas waktu PHP; selama masih ada sisa, panggil lagi. Mode semua
         // melanjutkan dari urutan "lewati"; mode perubahan otomatis melewati yang sudah terkirim.
@@ -286,10 +433,10 @@ const kirimKelas = async (r, semua, hanyaMapel = null) => {
         res.dikirim = dikirim
         m.dikirim = res.dikirim
         m.status = res.ok ? (res.dikirim ? 'ok' : 'lewat') : 'gagal'
-        m.pesan = res.ok ? (res.dikirim ? `${res.dikirim} nilai terkirim${m.deskripsi ? ` (${m.deskripsi} dengan deskripsi)` : ''}` : 'Mata evaluasi terkirim, nilai tidak berubah')
+        m.pesan = res.ok ? (res.dikirim ? `${res.dikirim} nilai terkirim${m.deskripsi ? ` (${m.deskripsi} dengan CP)` : ''}` : 'Mata evaluasi terkirim, nilai tidak berubah')
           : `${res.dikirim} terkirim, ${res.gagal} gagal: ${res.pesan}`
         if (m.pesanDeskripsi) m.pesan += ` · ${m.pesanDeskripsi}`
-        if (!res.ok && res.saran) proses.value.galat = { pesan: res.pesan, saran: res.saran }
+        if (!res.ok && res.saran) proses.value.galat = { pesan: `${kelas.nama} · ${m.nama}: ${res.pesan}`, saran: res.saran }
         if (res.ok && res.sisa > 0) {
           m.status = 'batal'
           m.pesan = `${dikirim} nilai terkirim, ${res.sisa} belum (dihentikan). Klik Kirim Ulang untuk melanjutkan.`
@@ -298,16 +445,21 @@ const kirimKelas = async (r, semua, hanyaMapel = null) => {
         const info = error?.response?._data || error?.data || {}
         m.status = 'gagal'
         m.pesan = pesanGalat(error, 'Gagal mengirim.')
-        proses.value.galat = { pesan: `${m.nama}: ${m.pesan}`, saran: info.saran, teknis: info.teknis }
+        proses.value.galat = { pesan: `${kelas.nama} · ${m.nama}: ${m.pesan}`, saran: info.saran, teknis: info.teknis }
         // jenis=mapel: hanya mapel ini yang ditolak (mis. sudah dihapus di Dapodik) → lanjut ke mapel berikutnya.
         // Selain itu (koneksi/IP/token) mapel berikutnya pasti gagal juga → berhenti.
         if (info.jenis !== 'mapel') proses.value.berhenti = true
+      } finally {
+        m.selesai = Date.now()
       }
     }
     kelas.tahap = proses.value.berhenti ? 'Dihentikan.' : 'Selesai.'
+    akhiri()
   } catch (error) {
     kelas.tahap = pesanGalat(error, 'Gagal menyiapkan kelas ini.')
-    proses.value.galat = { pesan: kelas.tahap }
+    kelas.status = 'gagal'
+    kelas.selesai = Date.now()
+    proses.value.galat = { pesan: `${kelas.nama}: ${kelas.tahap}` }
 
     return false
   }
@@ -316,19 +468,30 @@ const kirimKelas = async (r, semua, hanyaMapel = null) => {
 }
 
 const selesaiProses = async () => {
+  for (const k of proses.value.kelas.filter(x => x.status === 'menunggu')) {
+    k.status = 'batal'
+    k.tahap = 'Tidak dikirim (proses dihentikan).'
+  }
   proses.value.berjalan = false
+  proses.value.konfirmasiHenti = false
+  proses.value.selesai = Date.now()
+  pewaktu.pause()
   await muat()
   if (rincian.value.tampil) await muatRincian()
 }
+const hentikanProses = () => {
+  proses.value.berhenti = true
+  proses.value.konfirmasiHenti = false
+}
 
 const kirimSatuKelas = async (r, semua = false) => {
-  mulaiProses(`${semua ? 'Kirim ulang semua nilai' : jumlahPerubahan(r) && r.status !== 'belum' ? 'Kirim ulang perubahan' : 'Kirim nilai'} · ${r.nama}`)
+  mulaiProses(`${semua ? 'Kirim ulang semua nilai' : jumlahPerubahan(r) && r.status !== 'belum' ? 'Kirim ulang perubahan' : 'Kirim nilai'} · ${r.nama}`, [r])
   await kirimKelas(r, semua)
   await selesaiProses()
 }
 
 const kirimSatuMapel = async (r, m) => {
-  mulaiProses(`Kirim ${m.nama} · ${r.nama}`)
+  mulaiProses(`Kirim ${m.nama} · ${r.nama}`, [r])
   await kirimKelas(r, true, m.pembelajaran_id)
   await selesaiProses()
 }
@@ -337,20 +500,21 @@ const konfirmasiSemua = ref(false)
 const kirimSemuaKelas = async () => {
   konfirmasiSemua.value = false
   const antrean = (data.value?.rombel || []).filter(perluKirim)
-  mulaiProses(`Kirim ${antrean.length} kelas yang belum / berubah`)
+  mulaiProses(`Kirim ${antrean.length} kelas yang belum / berubah`, antrean)
   for (const r of antrean) {
     if (!(await kirimKelas(r, false))) break
   }
   await selesaiProses()
 }
 
-const ikonLangkah = {
-  menunggu: { ikon: 'tabler-clock', warna: 'secondary' },
-  ok: { ikon: 'tabler-circle-check', warna: 'success' },
-  lewat: { ikon: 'tabler-circle-check', warna: 'success' },
-  gagal: { ikon: 'tabler-alert-circle', warna: 'error' },
-  batal: { ikon: 'tabler-player-stop', warna: 'secondary' },
-}
+// Jangan sampai halaman tertutup / pindah menu saat pengiriman berjalan.
+useEventListener(window, 'beforeunload', e => {
+  if (!proses.value.berjalan) return
+  e.preventDefault()
+  e.returnValue = ''
+})
+onBeforeRouteLeave(() => !proses.value.berjalan
+  || window.confirm('Pengiriman ke Dapodik masih berjalan. Tinggalkan halaman ini dan hentikan pengiriman?'))
 </script>
 
 <template>
@@ -811,36 +975,172 @@ const ikonLangkah = {
     </VDialog>
 
     <!-- ═══ Dialog progres pengiriman ═══ -->
-    <VDialog v-model="proses.tampil" max-width="640" persistent scrollable>
-      <VCard>
-        <VCardItem>
-          <VCardTitle class="text-wrap">{{ proses.judul }}</VCardTitle>
-          <VCardSubtitle v-if="proses.berjalan">Jangan tutup halaman ini sampai selesai.</VCardSubtitle>
-          <VCardSubtitle v-else>
-            Selesai · {{ ringkasProses.dikirim }} nilai terkirim{{ ringkasProses.gagal ? ` · ${ringkasProses.gagal} mapel gagal` : '' }}
-          </VCardSubtitle>
-        </VCardItem>
-        <VCardText class="pt-0">
-          <VProgressLinear :model-value="totalLangkah ? persen(langkahSelesai, totalLangkah) : 0"
-            :indeterminate="proses.berjalan && !totalLangkah" height="10" rounded
-            :color="ringkasProses.gagal ? 'warning' : 'primary'" class="mb-4" />
-          <div v-for="(k, ki) in proses.kelas" :key="ki" class="mb-4">
-            <div class="d-flex align-center justify-space-between mb-1">
-              <span class="font-weight-medium text-high-emphasis">{{ k.nama }}</span>
-              <span class="text-caption text-medium-emphasis">{{ k.tahap }}</span>
+    <!-- Besar (layar penuh di HP) & persistent: tidak tertutup karena salah klik selama proses berjalan. -->
+    <VDialog v-model="proses.tampil" persistent scrollable :fullscreen="display.smAndDown.value" max-width="1240">
+      <VCard class="kartu-proses">
+        <!-- Kepala: status, judul, persen, waktu -->
+        <div class="kepala-proses" :class="`kepala-${keadaanProses.warna}`">
+          <div class="d-flex align-start gap-4">
+            <VAvatar :color="keadaanProses.warna" variant="tonal" rounded size="52" class="flex-shrink-0">
+              <VIcon :icon="keadaanProses.ikon" size="30" :class="{ 'ikon-berputar': keadaanProses.putar }" />
+            </VAvatar>
+            <div class="flex-grow-1" style="min-inline-size: 0;">
+              <div class="d-flex align-center flex-wrap gap-2 mb-1">
+                <VChip :color="keadaanProses.warna" size="small" label class="font-weight-medium">{{ keadaanProses.teks }}</VChip>
+                <span v-if="statistik.kelas > 1" class="text-caption text-medium-emphasis">{{ statistik.kelas }} kelas dalam antrean</span>
+              </div>
+              <h5 class="text-h5 text-high-emphasis text-truncate">{{ proses.judul }}</h5>
+              <div class="text-body-2 text-medium-emphasis kalimat-proses">{{ kalimatProses }}</div>
             </div>
-            <div v-for="(m, mi) in k.mapel" :key="mi" class="d-flex align-start gap-2 py-1 langkah">
-              <VProgressCircular v-if="m.status === 'proses'" indeterminate size="18" width="2" color="primary" class="mt-1" />
-              <VIcon v-else size="20" :icon="ikonLangkah[m.status].ikon" :color="ikonLangkah[m.status].warna" class="mt-1" />
-              <div class="flex-grow-1">
-                <div class="text-body-2 text-high-emphasis">{{ m.nama }}</div>
-                <div v-if="m.pesan" class="text-caption" :class="m.status === 'gagal' ? 'text-error' : 'text-medium-emphasis'">
-                  {{ m.pesan }}
-                </div>
+            <div class="text-end flex-shrink-0 d-none d-sm-block">
+              <div class="angka-persen" :class="`text-${keadaanProses.warna}`">{{ statistik.persen }}<small>%</small></div>
+              <div class="text-caption text-medium-emphasis text-no-wrap">
+                <VIcon icon="tabler-clock" size="14" class="me-1" />{{ lamaBerjalan }}
+                <template v-if="perkiraanSisa"> · sisa ± {{ perkiraanSisa }}</template>
               </div>
             </div>
           </div>
-          <VAlert v-if="proses.galat" type="error" variant="tonal" :title="proses.berjalan ? 'Terjadi galat' : 'Pengiriman bermasalah'">
+
+          <div class="d-flex align-center gap-3 mt-4">
+            <VProgressLinear :model-value="statistik.persen" :color="keadaanProses.warna" height="12" rounded
+              :striped="proses.berjalan" class="flex-grow-1" />
+            <span class="d-sm-none font-weight-bold" :class="`text-${keadaanProses.warna}`">{{ statistik.persen }}%</span>
+          </div>
+          <div class="d-sm-none text-caption text-medium-emphasis mt-1">
+            <VIcon icon="tabler-clock" size="14" class="me-1" />{{ lamaBerjalan }}
+            <template v-if="perkiraanSisa"> · sisa ± {{ perkiraanSisa }}</template>
+          </div>
+
+          <div class="grid-statistik mt-4">
+            <div v-for="k in kartuStatistik" :key="k.judul" class="kotak-statistik">
+              <VAvatar :color="k.warna" variant="tonal" rounded size="36">
+                <VIcon :icon="k.ikon" size="20" />
+              </VAvatar>
+              <div style="min-inline-size: 0;">
+                <div class="text-h6 font-weight-medium text-high-emphasis lh-1">{{ k.nilai }}</div>
+                <div class="text-caption text-medium-emphasis text-truncate">{{ k.judul }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <VDivider />
+
+        <!-- Badan: antrean kelas (kiri) + rincian mapel kelas terpilih (kanan) -->
+        <VCardText class="pa-0 badan-proses">
+          <div class="tata-proses" :class="{ 'satu-kelas': statistik.kelas <= 1 }">
+            <aside v-if="statistik.kelas > 1" class="kolom-antrean">
+              <div class="d-flex align-center justify-space-between px-4 pt-4 pb-2">
+                <span class="text-subtitle-2 text-high-emphasis">Antrean kelas</span>
+                <VBtn v-if="proses.berjalan && !proses.ikuti" size="x-small" variant="tonal" prepend-icon="tabler-focus-2"
+                  @click="ikutiProses">
+                  Ikuti proses
+                </VBtn>
+              </div>
+              <div class="px-4 pb-2">
+                <VChipGroup v-model="proses.saring" mandatory selected-class="text-primary" column>
+                  <VChip value="semua" size="small" label variant="outlined">Semua {{ statistik.kelas }}</VChip>
+                  <VChip value="sisa" size="small" label variant="outlined">Sisa {{ statistik.kelas - statistik.kelasSelesai }}</VChip>
+                  <VChip value="selesai" size="small" label variant="outlined">Selesai</VChip>
+                  <VChip value="gagal" size="small" label variant="outlined" :color="statistik.kelasGagal ? 'error' : undefined">
+                    Galat {{ statistik.kelasGagal }}
+                  </VChip>
+                </VChipGroup>
+              </div>
+              <div class="daftar-antrean">
+                <button v-for="k in daftarKelasProses" :key="k.id" type="button" class="baris-antrean"
+                  :class="{ aktif: kelasDipilih?.id === k.id, [`status-${k.status}`]: true }" @click="pilihKelasProses(k)">
+                  <span class="nomor-antrean">{{ proses.kelas.indexOf(k) + 1 }}</span>
+                  <div class="flex-grow-1 text-start" style="min-inline-size: 0;">
+                    <div class="d-flex align-center justify-space-between gap-2">
+                      <span class="font-weight-medium text-high-emphasis text-truncate">{{ k.nama }}</span>
+                      <VProgressCircular v-if="k.status === 'proses'" indeterminate size="16" width="2" color="primary" />
+                      <VIcon v-else :icon="gayaKelasProses[k.status].ikon" :color="gayaKelasProses[k.status].warna" size="18" />
+                    </div>
+                    <div class="text-caption text-medium-emphasis text-truncate">
+                      <template v-if="k.status === 'proses'">{{ persenKelas(k) }}% · {{ k.tahap }}</template>
+                      <template v-else-if="['ok', 'lewat', 'gagal'].includes(k.status) && k.mapel.length">
+                        {{ nilaiKelas(k) }} nilai · {{ k.mapel.length }} mapel
+                      </template>
+                      <template v-else>{{ k.status === 'menunggu' ? 'Menunggu giliran' : k.tahap }}</template>
+                    </div>
+                    <VProgressLinear v-if="k.status === 'proses'" :model-value="persenKelas(k)" height="3" rounded
+                      color="primary" class="mt-1" />
+                  </div>
+                </button>
+                <div v-if="!daftarKelasProses.length" class="text-center text-caption text-medium-emphasis py-6">
+                  Tidak ada kelas pada pilihan ini.
+                </div>
+              </div>
+            </aside>
+
+            <section class="kolom-rinci">
+              <template v-if="kelasDipilih">
+                <div class="d-flex align-center flex-wrap gap-2 px-5 pt-4 pb-3">
+                  <div class="flex-grow-1" style="min-inline-size: 0;">
+                    <div class="text-h6 text-high-emphasis">{{ kelasDipilih.nama }}</div>
+                    <div class="text-caption text-medium-emphasis">{{ kelasDipilih.wali }}</div>
+                  </div>
+                  <VChip :color="gayaKelasProses[kelasDipilih.status].warna" size="small" label
+                    :prepend-icon="gayaKelasProses[kelasDipilih.status].ikon">
+                    {{ gayaKelasProses[kelasDipilih.status].teks }}
+                  </VChip>
+                </div>
+                <div class="px-5 pb-3">
+                  <div class="d-flex justify-space-between text-caption text-medium-emphasis mb-1">
+                    <span class="text-truncate me-2">{{ kelasDipilih.tahap }}</span>
+                    <span v-if="kelasDipilih.mapel.length" class="text-no-wrap">
+                      {{ kelasDipilih.mapel.filter(m => !['menunggu', 'proses'].includes(m.status)).length }}/{{ kelasDipilih.mapel.length }} mapel
+                    </span>
+                  </div>
+                  <VProgressLinear :model-value="['ok', 'lewat'].includes(kelasDipilih.status) ? 100 : persenKelas(kelasDipilih)"
+                    :color="gayaKelasProses[kelasDipilih.status].warna" height="6" rounded />
+                </div>
+                <VDivider />
+
+                <div v-if="kelasDipilih.status === 'menunggu'" class="kosong-rinci">
+                  <VAvatar color="secondary" variant="tonal" size="56"><VIcon icon="tabler-clock-hour-4" size="30" /></VAvatar>
+                  <div class="text-body-1 mt-3">Menunggu giliran</div>
+                  <div class="text-caption text-medium-emphasis">
+                    Kelas ini dikirim setelah {{ proses.kelas.filter(k => k.status === 'menunggu' && proses.kelas.indexOf(k) < proses.kelas.indexOf(kelasDipilih)).length + 1 }} kelas di depannya selesai.
+                  </div>
+                </div>
+                <div v-else-if="!kelasDipilih.mapel.length" class="kosong-rinci">
+                  <VProgressCircular v-if="kelasDipilih.status === 'proses'" indeterminate color="primary" size="40" />
+                  <VAvatar v-else :color="gayaKelasProses[kelasDipilih.status].warna" variant="tonal" size="56">
+                    <VIcon :icon="gayaKelasProses[kelasDipilih.status].ikon" size="30" />
+                  </VAvatar>
+                  <div class="text-body-1 mt-3">{{ kelasDipilih.tahap }}</div>
+                </div>
+                <div v-else class="daftar-mapel">
+                  <div v-for="(m, mi) in kelasDipilih.mapel" :key="m.id" class="baris-mapel" :class="`mapel-${m.status}`">
+                    <div class="ikon-mapel">
+                      <VProgressCircular v-if="m.status === 'proses'" indeterminate size="22" width="2" color="primary" />
+                      <VIcon v-else size="22" :icon="ikonLangkah[m.status].ikon" :color="ikonLangkah[m.status].warna" />
+                    </div>
+                    <div class="flex-grow-1" style="min-inline-size: 0;">
+                      <div class="d-flex align-center flex-wrap gap-2">
+                        <span class="text-caption text-disabled">{{ mi + 1 }}.</span>
+                        <span class="text-body-2 font-weight-medium text-high-emphasis">{{ m.nama }}</span>
+                      </div>
+                      <div v-if="m.pesan" class="text-caption" :class="m.status === 'gagal' ? 'text-error' : 'text-medium-emphasis'">
+                        {{ m.pesan }}
+                      </div>
+                      <div v-else-if="m.status === 'menunggu'" class="text-caption text-disabled">Menunggu</div>
+                    </div>
+                    <div class="d-flex flex-column align-end gap-1 flex-shrink-0">
+                      <VChip v-if="m.dikirim" size="x-small" color="success" label>{{ m.dikirim }} nilai</VChip>
+                      <VChip v-if="m.deskripsi" size="x-small" color="secondary" label>CP {{ m.deskripsi }}</VChip>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </section>
+          </div>
+        </VCardText>
+
+        <div v-if="proses.galat" class="px-5 pt-4">
+          <VAlert type="error" variant="tonal" density="compact" :title="proses.berjalan ? 'Terjadi galat' : 'Pengiriman bermasalah'"
+            closable @click:close="proses.galat = null">
             <div>{{ proses.galat.pesan }}</div>
             <ul v-if="proses.galat.saran?.length" class="mt-2 ps-4">
               <li v-for="(s, i) in proses.galat.saran" :key="i" class="mb-1">{{ s }}</li>
@@ -850,15 +1150,26 @@ const ikonLangkah = {
               <div class="mt-1 rincian-teknis">{{ proses.galat.teknis }}</div>
             </details>
           </VAlert>
-        </VCardText>
-        <VDivider />
-        <VCardActions class="pa-4">
+        </div>
+
+        <VCardActions class="pa-4 kaki-proses">
+          <div v-if="proses.berjalan" class="d-flex align-center gap-2 text-caption text-medium-emphasis">
+            <VIcon icon="tabler-info-circle" size="18" color="warning" />
+            <span>Jangan tutup atau pindah halaman sampai selesai.</span>
+          </div>
           <VSpacer />
-          <VBtn v-if="proses.berjalan" color="error" variant="tonal" :disabled="proses.berhenti"
-            @click="proses.berhenti = true">
-            {{ proses.berhenti ? 'Menghentikan…' : 'Hentikan' }}
-          </VBtn>
-          <VBtn v-else color="primary" @click="proses.tampil = false">Tutup</VBtn>
+          <template v-if="proses.berjalan">
+            <template v-if="proses.konfirmasiHenti">
+              <span class="text-body-2 me-2 d-none d-sm-inline">Hentikan pengiriman?</span>
+              <VBtn variant="text" color="secondary" @click="proses.konfirmasiHenti = false">Lanjutkan</VBtn>
+              <VBtn color="error" prepend-icon="tabler-player-stop" @click="hentikanProses">Ya, hentikan</VBtn>
+            </template>
+            <VBtn v-else color="error" variant="tonal" prepend-icon="tabler-player-stop" :disabled="proses.berhenti"
+              @click="proses.konfirmasiHenti = true">
+              {{ proses.berhenti ? 'Menghentikan…' : 'Hentikan' }}
+            </VBtn>
+          </template>
+          <VBtn v-else color="primary" prepend-icon="tabler-check" @click="proses.tampil = false">Tutup</VBtn>
         </VCardActions>
       </VCard>
     </VDialog>
@@ -966,6 +1277,188 @@ const ikonLangkah = {
 @keyframes putar {
   to {
     transform: rotate(360deg);
+  }
+}
+/* ── Dialog progres ── */
+.kepala-proses {
+  padding: 20px 24px;
+  background: linear-gradient(135deg, rgba(var(--v-theme-primary), 0.09), rgba(var(--v-theme-primary), 0) 65%);
+}
+
+.kepala-success { background: linear-gradient(135deg, rgba(var(--v-theme-success), 0.11), rgba(var(--v-theme-success), 0) 65%); }
+.kepala-warning { background: linear-gradient(135deg, rgba(var(--v-theme-warning), 0.11), rgba(var(--v-theme-warning), 0) 65%); }
+.kepala-secondary { background: linear-gradient(135deg, rgba(var(--v-theme-secondary), 0.1), rgba(var(--v-theme-secondary), 0) 65%); }
+
+.angka-persen {
+  font-size: 2.6rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.angka-persen small {
+  font-size: 1.1rem;
+  margin-inline-start: 2px;
+}
+
+.kalimat-proses { overflow-wrap: anywhere; }
+
+.grid-statistik {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.kotak-statistik {
+  display: flex;
+  align-items: center;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 10px;
+  background: rgb(var(--v-theme-surface));
+  gap: 10px;
+  padding-block: 10px;
+  padding-inline: 12px;
+}
+
+.lh-1 { line-height: 1.2; }
+
+.badan-proses { block-size: min(56vh, 580px); }
+
+.tata-proses {
+  display: grid;
+  block-size: 100%;
+  grid-template-columns: 330px minmax(0, 1fr);
+}
+
+.tata-proses.satu-kelas { grid-template-columns: minmax(0, 1fr); }
+
+.kolom-antrean {
+  display: flex;
+  flex-direction: column;
+  border-inline-end: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  min-block-size: 0;
+}
+
+.daftar-antrean {
+  flex: 1;
+  overflow-y: auto;
+  padding-block: 0 12px;
+  padding-inline: 8px;
+}
+
+.kolom-rinci {
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
+.baris-antrean {
+  display: flex;
+  align-items: flex-start;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  margin-block-end: 4px;
+  gap: 10px;
+  inline-size: 100%;
+  padding: 10px;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.baris-antrean:hover { background: rgba(var(--v-theme-on-surface), 0.04); }
+
+.baris-antrean.aktif {
+  border-color: rgba(var(--v-theme-primary), 0.4);
+  background: rgba(var(--v-theme-primary), 0.08);
+}
+
+.nomor-antrean {
+  display: grid;
+  flex: 0 0 26px;
+  border-radius: 50%;
+  background: rgba(var(--v-theme-on-surface), 0.07);
+  block-size: 26px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  place-items: center;
+}
+
+.status-proses .nomor-antrean {
+  background: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary));
+}
+
+.status-ok .nomor-antrean,
+.status-lewat .nomor-antrean {
+  background: rgba(var(--v-theme-success), 0.16);
+  color: rgb(var(--v-theme-success));
+}
+
+.status-gagal .nomor-antrean {
+  background: rgba(var(--v-theme-error), 0.16);
+  color: rgb(var(--v-theme-error));
+}
+
+.status-batal { opacity: 0.6; }
+
+.baris-mapel {
+  display: flex;
+  align-items: flex-start;
+  border-block-end: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity));
+  gap: 12px;
+  padding-block: 10px;
+  padding-inline: 20px;
+}
+
+.mapel-proses { background: rgba(var(--v-theme-primary), 0.06); }
+.mapel-gagal { background: rgba(var(--v-theme-error), 0.05); }
+.mapel-menunggu { opacity: 0.7; }
+
+.ikon-mapel {
+  display: flex;
+  flex: 0 0 24px;
+  justify-content: center;
+  padding-block-start: 1px;
+}
+
+.kosong-rinci {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-block: 56px;
+  padding-inline: 24px;
+  text-align: center;
+}
+
+.kaki-proses {
+  flex-wrap: wrap;
+  border-block-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  gap: 8px;
+}
+
+.ikon-berputar { animation: putar 1s linear infinite; }
+
+@media (max-width: 1279px) {
+  .grid-statistik { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 959px) {
+  .kepala-proses { padding: 16px; }
+  .badan-proses { block-size: auto; }
+  .tata-proses { grid-template-columns: minmax(0, 1fr); }
+
+  .kolom-antrean {
+    border-block-end: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+    border-inline-end: none;
+  }
+
+  .daftar-antrean { max-block-size: 34vh; }
+  .kolom-rinci { overflow: visible; }
+  .baris-mapel { padding-inline: 16px; }
+}
+
+@media (max-width: 599px) {
+  .grid-statistik {
+    gap: 8px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>
