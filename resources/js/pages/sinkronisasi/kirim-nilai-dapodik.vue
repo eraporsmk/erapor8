@@ -5,6 +5,7 @@
  * - Status per kelas: Belum dikirim / Ada perubahan (→ Kirim Ulang) / Terkirim, dengan rincian per mapel & siswa.
  * - Pengiriman per mapel dengan progres; Kirim Ulang hanya mengirim nilai yang baru / berubah.
  * - Deskripsi capaian kompetensi ikut dikirim (diringkas ≤ 300 karakter); perubahan deskripsi juga terpantau.
+ *   Admin bisa menyalakan/mematikan kirim deskripsi (CP) untuk semua kelas atau per kelas (bawaan: dikirim).
  * Halaman lama tetap ada di /sinkronisasi/kirim-nilai-dapodik-lama.
  */
 definePage({
@@ -142,6 +143,45 @@ const daftarRombel = computed(() => {
     && (!q || r.nama.toLowerCase().includes(q) || r.wali_kelas.toLowerCase().includes(q)))
 })
 const jumlahPerlu = computed(() => (data.value?.rombel || []).filter(perluKirim).length)
+
+// ── Kirim deskripsi (CP): sakelar semua kelas + per kelas ─────────────────────────────────────────────────────
+const mengaturCp = ref(false)
+// true = semua kelas aktif, false = semua mati, null = campuran (sakelar utama tampil setengah).
+const cpSemua = computed(() => {
+  const r = data.value?.rombel || []
+  const aktif = r.filter(x => x.kirim_deskripsi).length
+  if (!r.length || aktif === r.length) return true
+
+  return aktif === 0 ? false : null
+})
+const konfirmasiCp = ref({ tampil: false, aktif: true })
+const aturCp = async (body, aktif) => {
+  mengaturCp.value = true
+  try {
+    const res = await $api('/kirim-nilai-dapodik/opsi-deskripsi', {
+      method: 'POST',
+      body: { ...body, aktif, semester_id: $semester.semester_id },
+    })
+    kabar(res.message)
+  } catch (error) {
+    kabar(pesanGalat(error, 'Pengaturan CP gagal disimpan.'), 'error')
+  } finally {
+    mengaturCp.value = false
+  }
+  await muat()
+  if (rincian.value.tampil) {
+    rincian.value.rombel = data.value?.rombel.find(x => x.rombongan_belajar_id === rincian.value.rombel.rombongan_belajar_id) || rincian.value.rombel
+    await muatRincian()
+  }
+}
+const aturCpKelas = (r, aktif) => {
+  r.kirim_deskripsi = aktif
+  aturCp({ rombongan_belajar_id: [r.rombongan_belajar_id] }, aktif)
+}
+const aturCpSemua = async () => {
+  konfirmasiCp.value.tampil = false
+  await aturCp({ semua: 1 }, konfirmasiCp.value.aktif)
+}
 
 // ── Rincian kelas ─────────────────────────────────────────────────────────────────────────────────────────────
 const rincian = ref({ tampil: false, memuat: false, rombel: null, data: null, buka: {} })
@@ -490,6 +530,22 @@ const ikonLangkah = {
           <VAlert v-if="!adaPengaturan" variant="tonal" color="secondary" density="compact" icon="tabler-plug-off" class="mb-4">
             Atur koneksi Dapodik terlebih dahulu sebelum mengirim nilai.
           </VAlert>
+          <div class="kotak-cp d-flex flex-wrap align-center gap-3 mb-4">
+            <VAvatar color="primary" variant="tonal" rounded size="38">
+              <VIcon icon="tabler-file-description" />
+            </VAvatar>
+            <div class="flex-grow-1">
+              <div class="font-weight-medium text-high-emphasis">Kirim deskripsi capaian kompetensi (CP)</div>
+              <div class="text-caption text-medium-emphasis">
+                Aktif di {{ data.ringkasan.kirim_deskripsi }} dari {{ data.ringkasan.rombel }} kelas. Nilai selalu dikirim;
+                sakelar ini hanya mengatur deskripsinya. Atur per kelas di kolom <b>Kirim CP</b>.
+              </div>
+            </div>
+            <VSwitch :model-value="cpSemua === true" :indeterminate="cpSemua === null" color="primary" hide-details
+              inset :loading="mengaturCp" :disabled="mengaturCp || proses.berjalan || !data.rombel.length"
+              :label="cpSemua === true ? 'Semua kelas' : cpSemua === false ? 'Mati semua' : 'Sebagian'"
+              @update:model-value="v => (konfirmasiCp = { tampil: true, aktif: !!v })" />
+          </div>
           <div class="d-flex flex-wrap gap-3 align-center">
             <VChipGroup v-model="saring" mandatory selected-class="text-primary" class="flex-grow-1">
               <VChip value="semua" label variant="outlined">Semua</VChip>
@@ -515,12 +571,13 @@ const ikonLangkah = {
               <th>Perubahan</th>
               <th>Terakhir Dikirim</th>
               <th>Status</th>
+              <th class="text-center">Kirim CP</th>
               <th class="text-end">Aksi</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="!daftarRombel.length">
-              <td colspan="7" class="text-center py-8 text-medium-emphasis">Tidak ada kelas yang cocok.</td>
+              <td colspan="8" class="text-center py-8 text-medium-emphasis">Tidak ada kelas yang cocok.</td>
             </tr>
             <tr v-for="r in daftarRombel" :key="r.rombongan_belajar_id">
               <td class="py-3">
@@ -555,6 +612,15 @@ const ikonLangkah = {
                 <VChip size="small" label :color="gayaStatus[r.status].warna" :prepend-icon="gayaStatus[r.status].ikon">
                   {{ gayaStatus[r.status].teks }}
                 </VChip>
+              </td>
+              <td>
+                <div class="d-flex justify-center">
+                  <VSwitch :model-value="r.kirim_deskripsi" color="primary" density="compact" hide-details inset
+                    :disabled="mengaturCp || proses.berjalan" @update:model-value="v => aturCpKelas(r, !!v)" />
+                  <VTooltip activator="parent" location="top">
+                    {{ r.kirim_deskripsi ? 'Deskripsi (CP) ikut dikirim' : 'Hanya nilai yang dikirim, tanpa deskripsi' }}
+                  </VTooltip>
+                </div>
               </td>
               <td class="text-end">
                 <div class="d-flex justify-end align-center gap-1">
@@ -603,8 +669,9 @@ const ikonLangkah = {
         </VTable>
         <VCardText class="text-caption text-medium-emphasis">
           <b>Kirim Ulang</b> hanya mengirim nilai yang baru atau berubah sejak terakhir dikirim. Deskripsi capaian
-          kompetensi ikut dikirim (diringkas maksimal 300 karakter sesuai batas Dapodik); deskripsi yang berubah juga
-          membuat kelas perlu dikirim ulang. Kelas berstatus
+          kompetensi (CP) ikut dikirim bila sakelar <b>Kirim CP</b> kelas itu aktif (diringkas maksimal 300 karakter
+          sesuai batas Dapodik); deskripsi yang berubah juga membuat kelas perlu dikirim ulang. Bila CP diaktifkan lagi
+          untuk kelas yang sudah terkirim tanpa deskripsi, kelas itu menjadi <i>Ada perubahan</i> → Kirim Ulang. Kelas berstatus
           <i>Terkirim (cara lama)</i> dikirim dari halaman lama sehingga rinciannya belum tercatat — kirim ulang sekali
           agar perubahan berikutnya terpantau.
           <RouterLink :to="{ name: 'sinkronisasi-kirim-nilai-dapodik-lama' }">Buka halaman lama</RouterLink>.
@@ -623,6 +690,11 @@ const ikonLangkah = {
             </VChip>
           </VCardTitle>
           <VCardSubtitle>Klik baris yang berubah untuk melihat nama siswa dan nilainya.</VCardSubtitle>
+          <div v-if="rincian.rombel" class="d-flex align-center gap-2 mt-2">
+            <VSwitch :model-value="rincian.rombel.kirim_deskripsi" color="primary" density="compact" hide-details inset
+              :disabled="mengaturCp || proses.berjalan" label="Kirim deskripsi (CP) untuk kelas ini"
+              @update:model-value="v => aturCpKelas(rincian.rombel, !!v)" />
+          </div>
           <template #append>
             <VBtn icon variant="text" @click="rincian.tampil = false"><VIcon icon="tabler-x" /></VBtn>
           </template>
@@ -791,6 +863,30 @@ const ikonLangkah = {
       </VCard>
     </VDialog>
 
+    <!-- ═══ Konfirmasi sakelar CP semua kelas ═══ -->
+    <VDialog v-model="konfirmasiCp.tampil" max-width="480">
+      <VCard :title="konfirmasiCp.aktif ? 'Aktifkan kirim CP untuk semua kelas?' : 'Matikan kirim CP untuk semua kelas?'">
+        <VCardText>
+          <template v-if="konfirmasiCp.aktif">
+            Deskripsi capaian kompetensi akan ikut dikirim untuk {{ data?.ringkasan.rombel }} kelas. Kelas yang sudah
+            terkirim tanpa deskripsi akan berstatus <b>Ada perubahan</b> sehingga bisa dikirim ulang.
+          </template>
+          <template v-else>
+            Untuk {{ data?.ringkasan.rombel }} kelas hanya nilai yang dikirim, tanpa deskripsi. Deskripsi yang sudah
+            terkirim sebelumnya tidak dihapus oleh e-Rapor.
+          </template>
+          Pengaturan per kelas yang sudah ada akan diganti.
+        </VCardText>
+        <VCardActions class="pa-4">
+          <VSpacer />
+          <VBtn variant="tonal" color="secondary" @click="konfirmasiCp.tampil = false">Batal</VBtn>
+          <VBtn :color="konfirmasiCp.aktif ? 'primary' : 'warning'" @click="aturCpSemua">
+            {{ konfirmasiCp.aktif ? 'Aktifkan' : 'Matikan' }}
+          </VBtn>
+        </VCardActions>
+      </VCard>
+    </VDialog>
+
     <!-- ═══ Konfirmasi kirim semua ═══ -->
     <VDialog v-model="konfirmasiSemua" max-width="480">
       <VCard title="Kirim semua kelas yang perlu?">
@@ -831,6 +927,12 @@ const ikonLangkah = {
 
 .baris-rinci {
   background: rgba(var(--v-theme-on-surface), 0.03);
+}
+
+.kotak-cp {
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 8px;
+  padding: 10px 14px;
 }
 
 .deskripsi-siswa {
