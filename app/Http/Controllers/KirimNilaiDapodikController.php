@@ -28,7 +28,9 @@ use Illuminate\Support\Str;
  * - Setiap nilai yang berhasil dikirim dicatat di dapodik_kirim_nilai. Dibandingkan dengan nilai_akhir sekarang
  *   → nilai "baru" (belum pernah dikirim) dan "berubah" (beda dengan yang dikirim) terlihat, tombol jadi Kirim Ulang,
  *   dan Kirim Ulang hanya mengirim yang baru/berubah.
- * Isi data yang dikirim ke Dapodik (postMatevRapor & postNilai) sama persis dengan cara lama.
+ * - Deskripsi capaian kompetensi ikut dikirim sebagai ket_kognitif (diringkas ≤ 300 karakter, batas kolom Dapodik).
+ *   Bila Dapodik menolaknya, nilai dikirim ulang tanpa deskripsi sehingga nilai tetap masuk.
+ * Selebihnya isi data yang dikirim ke Dapodik (postMatevRapor & postNilai) sama persis dengan cara lama.
  *
  * SQL dijaga kompatibel PostgreSQL lama: tanpa FILTER, LATERAL, jsonb, ON CONFLICT.
  */
@@ -61,6 +63,7 @@ class KirimNilaiDapodikController extends Controller
                 $total = (int) $baris->sum('nilai_total');
                 $sama = (int) $baris->sum('sama');
                 $berubah = (int) $baris->sum('berubah');
+                $deskripsi = (int) $baris->sum('deskripsi_berubah');
                 $data = [
                     'rombongan_belajar_id' => $r->rombongan_belajar_id,
                     'nama' => $r->nama,
@@ -76,6 +79,9 @@ class KirimNilaiDapodikController extends Controller
                     'nilai_terkirim' => $sama,
                     'nilai_berubah' => $berubah,
                     'nilai_baru' => $total - $sama - $berubah,
+                    // Nilai sama dengan yang terkirim, tetapi deskripsinya baru / berubah (termasuk yang dulu
+                    // dikirim tanpa deskripsi).
+                    'deskripsi_berubah' => $deskripsi,
                     'terakhir' => $this->waktu($baris->max('terakhir')),
                 ];
                 $data['status'] = $this->statusRombel($data);
@@ -203,14 +209,14 @@ class KirimNilaiDapodikController extends Controller
 
         $mapel = collect($this->ringkasanMapel($sekolahId, $semester->semester_id, $rombelId));
         $siswa = collect(DB::select("
-            SELECT n.pembelajaran_id, n.nilai, l.nilai AS nilai_kirim, pd.nama, pd.nisn
+            SELECT n.pembelajaran_id, n.nilai, l.nilai AS nilai_kirim, n.desk_p, n.desk_k, pd.nama, pd.nisn
             FROM ({$this->sqlNilai()}) n
             JOIN pembelajaran p ON p.pembelajaran_id = n.pembelajaran_id
             JOIN anggota_rombel ar ON ar.anggota_rombel_id = n.anggota_rombel_id
             JOIN peserta_didik pd ON pd.peserta_didik_id = ar.peserta_didik_id
             LEFT JOIN ({$this->sqlMatev()}) m ON m.pembelajaran_id = n.pembelajaran_id
             LEFT JOIN dapodik_kirim_nilai l ON l.id_evaluasi = m.id_evaluasi AND l.anggota_rombel_id = n.anggota_rombel_id
-            WHERE p.rombongan_belajar_id = ? AND (l.nilai IS NULL OR l.nilai <> n.nilai)
+            WHERE p.rombongan_belajar_id = ? AND (l.nilai IS NULL OR l.nilai <> n.nilai OR {$this->sqlDeskripsiBeda()})
             ORDER BY pd.nama
         ", [$sekolahId, $semester->semester_id, $rombelId]))->groupBy('pembelajaran_id');
 
@@ -235,10 +241,17 @@ class KirimNilaiDapodikController extends Controller
                     'nilai_terkirim' => $sama,
                     'nilai_berubah' => $berubah,
                     'nilai_baru' => $total - $sama - $berubah,
+                    'deskripsi_berubah' => (int) $m->deskripsi_berubah,
                     'terakhir' => $this->waktu($m->terakhir),
-                    'berubah' => $daftar->whereNotNull('nilai_kirim')->map(fn ($s) => [
-                        'nama' => $s->nama, 'nisn' => $s->nisn, 'lama' => (int) $s->nilai_kirim, 'baru' => (int) $s->nilai,
-                    ])->values(),
+                    'berubah' => $daftar->filter(fn ($s) => $s->nilai_kirim !== null && (int) $s->nilai_kirim !== (int) $s->nilai)
+                        ->map(fn ($s) => [
+                            'nama' => $s->nama, 'nisn' => $s->nisn, 'lama' => (int) $s->nilai_kirim, 'baru' => (int) $s->nilai,
+                        ])->values(),
+                    // Nilainya sama, deskripsinya baru/berubah: tampilkan deskripsi yang akan dikirim.
+                    'deskripsi' => $daftar->filter(fn ($s) => $s->nilai_kirim !== null && (int) $s->nilai_kirim === (int) $s->nilai)
+                        ->map(fn ($s) => [
+                            'nama' => $s->nama, 'nisn' => $s->nisn, 'deskripsi' => $this->ringkasDeskripsi($s->desk_p, $s->desk_k),
+                        ])->values(),
                     // Nama siswa bernilai baru hanya berguna bila mapel ini sudah pernah dikirim sebagian.
                     'baru' => $sama + $berubah > 0 ? $daftar->whereNull('nilai_kirim')->map(fn ($s) => [
                         'nama' => $s->nama, 'nisn' => $s->nisn, 'baru' => (int) $s->nilai,
@@ -292,13 +305,14 @@ class KirimNilaiDapodikController extends Controller
 
         // Nilai yang akan dikirim (diambil dulu supaya request ke Dapodik bisa dilewati bila tidak ada).
         $nilai = collect(DB::select("
-            SELECT n.nilai_akhir_id, n.anggota_rombel_id, n.nilai, l.nilai AS nilai_kirim
+            SELECT n.nilai_akhir_id, n.anggota_rombel_id, n.nilai, n.desk_p, n.desk_k, n.desk_md5,
+                l.nilai AS nilai_kirim, CASE WHEN {$this->sqlDeskripsiBeda()} THEN 1 ELSE 0 END AS desk_beda
             FROM ({$this->sqlNilai()}) n
             LEFT JOIN dapodik_kirim_nilai l ON l.id_evaluasi = ? AND l.anggota_rombel_id = n.anggota_rombel_id
             WHERE n.pembelajaran_id = ?
             ORDER BY n.anggota_rombel_id
         ", [$sekolahId, $semester->semester_id, $matev['id_evaluasi'], $pembelajaran->pembelajaran_id]));
-        $berbeda = fn ($n) => $n->nilai_kirim === null || (int) $n->nilai_kirim !== (int) $n->nilai;
+        $berbeda = fn ($n) => $n->nilai_kirim === null || (int) $n->nilai_kirim !== (int) $n->nilai || (int) $n->desk_beda === 1;
         // Panggilan lanjutan (sisa > 0): mode perubahan otomatis melanjutkan karena yang sudah terkirim tidak lagi
         // berbeda; mode semua melanjutkan dari urutan ke-"lewati" (urutan tetap: anggota_rombel_id).
         $lewati = request()->boolean('semua') ? max(0, (int) request()->input('lewati')) : 0;
@@ -347,14 +361,22 @@ class KirimNilaiDapodikController extends Controller
         $terputus = false;
         $sisa = 0;
         $diproses = 0;
-        $ulang = [];
         $batas = microtime(true) + $this->batasDetik;
         $urlNilai = $url.'/WebService/postNilai'.$query.'&table=rapor';
-        // Isi per nilai sama dengan cara lama.
-        $isi = function ($n) use ($matev, $updaterId) {
+        // Deskripsi capaian kompetensi → ket_kognitif (≤ 300 karakter). Dihitung sekali per siswa.
+        $kirim->each(function ($n) {
+            $n->deskripsi = $this->ringkasDeskripsi($n->desk_p, $n->desk_k);
+        });
+        // Dimatikan untuk sisa panggilan ini bila Dapodik berulang kali menolak nilai yang berdeskripsi tetapi
+        // menerimanya tanpa deskripsi (mis. versi Dapodik yang belum mengenal ket_kognitif).
+        $pakaiDeskripsi = true;
+        $tolakDeskripsi = 0;
+        $pesanDeskripsi = null;
+        $denganDeskripsi = 0;
+        // Isi per nilai sama dengan cara lama, ditambah ket_kognitif bila siswa punya deskripsi.
+        $isi = function ($n, bool $deskripsi) use ($matev, $updaterId) {
             $now = Carbon::now()->timezone('UTC');
-
-            return [
+            $data = [
                 'nilai_id' => $n->nilai_akhir_id,
                 'id_evaluasi' => $matev['id_evaluasi'],
                 'anggota_rombel_id' => $n->anggota_rombel_id,
@@ -365,9 +387,32 @@ class KirimNilaiDapodikController extends Controller
                 'last_sync' => $now->copy()->subMinutes(30),
                 'updater_id' => $updaterId,
             ];
+            if ($deskripsi && $n->deskripsi !== null) {
+                $data['ket_kognitif'] = $n->deskripsi;
+            }
+
+            return $data;
         };
         $diterima = function ($res) {
             return $res instanceof Response && $res->successful() && ($this->bacaJson($res)->success ?? false);
+        };
+        // Satu nilai, berurutan. Bila ditolak padahal berdeskripsi, dicoba sekali lagi tanpa deskripsi.
+        // Mengembalikan [Response|null, terkirim dengan deskripsi?]; melempar bila koneksi terputus.
+        $kirimSatu = function ($n) use ($http, $urlNilai, $isi, $diterima, &$pakaiDeskripsi, &$tolakDeskripsi, &$pesanDeskripsi) {
+            $adaDeskripsi = $pakaiDeskripsi && $n->deskripsi !== null;
+            $res = $http()->post($urlNilai, $isi($n, $adaDeskripsi));
+            if ($diterima($res) || !$adaDeskripsi) {
+                return [$res, $adaDeskripsi && $diterima($res)];
+            }
+            $tanpa = $http()->post($urlNilai, $isi($n, false));
+            if ($diterima($tanpa)) {
+                $pesanDeskripsi ??= $this->pesanDapodik($res, $this->bacaJson($res)) ?: 'HTTP '.$res->status();
+                if (++$tolakDeskripsi >= 3) {
+                    $pakaiDeskripsi = false;
+                }
+            }
+
+            return [$tanpa, false];
         };
 
         // Kirim PARALEL per kelompok ($paralel nilai sekaligus): waktu tunggu jaringan tidak lagi dijumlahkan satu
@@ -378,20 +423,45 @@ class KirimNilaiDapodikController extends Controller
                 $sisa = $kirim->count() - $diproses;
                 break;
             }
+            $pakai = $pakaiDeskripsi;
             $hasil = Http::pool(fn (Pool $pool) => $kelompok->map(fn ($n) => $pool->as($n->anggota_rombel_id)
                 ->withToken($token)->acceptJson()->connectTimeout(5)->timeout(30)
-                ->post($urlNilai, $isi($n)))->all());
+                ->post($urlNilai, $isi($n, $pakai)))->all());
+            $ulang = [];
             foreach ($kelompok as $n) {
                 $diproses++;
                 $res = $hasil[$n->anggota_rombel_id] ?? null;
                 if ($diterima($res)) {
                     $berhasil[] = $n;
+                    $denganDeskripsi += $pakai && $n->deskripsi !== null ? 1 : 0;
                 } elseif ($res instanceof Response) {
-                    $ulang[] = [$n, $res]; // ditolak saat paralel → dicoba sekali lagi satu per satu di bawah
+                    $ulang[] = [$n, $res]; // ditolak saat paralel → dicoba lagi satu per satu di bawah
                 } else {
                     $terputus = true;
                     $pesanGagal ??= 'Koneksi ke Dapodik terputus: '.($res instanceof \Throwable ? $res->getMessage() : 'tidak ada jawaban');
                     $gagal++;
+                }
+            }
+
+            // Yang ditolak (mis. Dapodik sedang sibuk, atau deskripsinya tidak diterima) dicoba ulang berurutan —
+            // langsung per kelompok supaya kelompok berikutnya sudah tahu bila deskripsi harus ditinggalkan.
+            // Bila tetap ditolak, pesan Dapodik dilaporkan dan nilai itu tetap "belum terkirim".
+            foreach ($ulang as [$n, $res]) {
+                $pakaiIni = false;
+                if (!$terputus) {
+                    try {
+                        [$res, $pakaiIni] = $kirimSatu($n);
+                    } catch (\Throwable $e) {
+                        $terputus = true;
+                        $pesanGagal ??= 'Koneksi ke Dapodik terputus: '.$e->getMessage();
+                    }
+                }
+                if (!$terputus && $diterima($res)) {
+                    $berhasil[] = $n;
+                    $denganDeskripsi += $pakaiIni ? 1 : 0;
+                } else {
+                    $gagal++;
+                    $pesanGagal ??= $this->pesanRamah($this->pesanDapodik($res, $this->bacaJson($res)) ?: 'HTTP '.$res->status());
                 }
             }
             if ($terputus) {
@@ -400,31 +470,20 @@ class KirimNilaiDapodikController extends Controller
                 break;
             }
         }
-
-        // Yang ditolak saat dikirim bersamaan dicoba ulang berurutan (mis. Dapodik sedang sibuk). Bila tetap ditolak,
-        // pesan Dapodik dilaporkan dan nilai itu tetap "belum terkirim" sehingga ikut Kirim Ulang berikutnya.
-        foreach ($ulang as [$n, $res]) {
-            if (!$terputus) {
-                try {
-                    $res = $http()->post($urlNilai, $isi($n));
-                } catch (\Throwable $e) {
-                    $terputus = true;
-                    $pesanGagal ??= 'Koneksi ke Dapodik terputus: '.$e->getMessage();
-                }
-            }
-            if (!$terputus && $diterima($res)) {
-                $berhasil[] = $n;
-            } else {
-                $gagal++;
-                $pesanGagal ??= $this->pesanRamah($this->pesanDapodik($res, $this->bacaJson($res)) ?: 'HTTP '.$res->status());
-            }
-        }
         $this->catat($berhasil, $matev, $pembelajaran, $sekolahId, $semester->semester_id);
+        $adaDeskripsi = collect($berhasil)->whereNotNull('deskripsi')->count();
 
         return response()->json([
             'ok' => $gagal === 0,
             'mapel' => $pembelajaran->nama_mata_pelajaran,
             'dikirim' => count($berhasil),
+            'deskripsi' => $denganDeskripsi,
+            // Siswa berdeskripsi yang nilainya masuk tetapi deskripsinya ditolak Dapodik.
+            'tanpa_deskripsi' => $adaDeskripsi - $denganDeskripsi,
+            'pesan_deskripsi' => $adaDeskripsi > $denganDeskripsi
+                ? 'Dapodik tidak menerima deskripsi untuk '.($adaDeskripsi - $denganDeskripsi).' siswa, nilainya tetap terkirim tanpa deskripsi.'
+                    .($pesanDeskripsi ? ' Pesan Dapodik: '.$this->pesanRamah($pesanDeskripsi) : '')
+                : null,
             'gagal' => $gagal,
             'sisa' => $sisa,
             'lewati' => $lewati + $diproses,
@@ -457,6 +516,8 @@ class KirimNilaiDapodikController extends Controller
                     'anggota_rombel_id' => $n->anggota_rombel_id,
                     'nilai_akhir_id' => $n->nilai_akhir_id,
                     'nilai' => (int) $n->nilai,
+                    // Dicatat juga bila Dapodik menolak deskripsinya, supaya tidak terus-menerus jadi "Kirim Ulang".
+                    'deskripsi_md5' => $n->desk_md5,
                     'dikirim_at' => $sekarang,
                 ], $potong));
             }
@@ -482,6 +543,7 @@ class KirimNilaiDapodikController extends Controller
                 COUNT(n.anggota_rombel_id) AS nilai_total,
                 SUM(CASE WHEN l.nilai IS NOT NULL AND l.nilai = n.nilai THEN 1 ELSE 0 END) AS sama,
                 SUM(CASE WHEN l.nilai IS NOT NULL AND l.nilai <> n.nilai THEN 1 ELSE 0 END) AS berubah,
+                SUM(CASE WHEN l.nilai IS NOT NULL AND l.nilai = n.nilai AND {$this->sqlDeskripsiBeda()} THEN 1 ELSE 0 END) AS deskripsi_berubah,
                 MAX(l.dikirim_at) AS terakhir
             FROM pembelajaran p
             LEFT JOIN guru g ON g.guru_id = p.guru_id
@@ -511,19 +573,75 @@ class KirimNilaiDapodikController extends Controller
      * dalam subkueri supaya nilai semester lain tidak ikut dibaca).
      * Kompetensi sama dengan cara lama: nilai pengetahuan (1) bila mapel itu punya, selain itu Kurikulum Merdeka (4).
      * Siswa yang sudah keluar rombel (anggota_rombel terhapus) tidak dikirim.
+     * Ikut dibaca: deskripsi capaian kompetensi (desk_p = capaian, desk_k = perlu peningkatan) dan sidik md5-nya.
      */
     private function sqlNilai(): string
     {
-        return 'SELECT DISTINCT ON (n.pembelajaran_id, n.anggota_rombel_id)
-                n.nilai_akhir_id, n.pembelajaran_id, n.anggota_rombel_id, n.nilai
+        return "SELECT DISTINCT ON (n.pembelajaran_id, n.anggota_rombel_id)
+                n.nilai_akhir_id, n.pembelajaran_id, n.anggota_rombel_id, n.nilai,
+                d.deskripsi_pengetahuan AS desk_p, d.deskripsi_keterampilan AS desk_k,
+                md5(COALESCE(d.deskripsi_pengetahuan, '') || '|' || COALESCE(d.deskripsi_keterampilan, '')) AS desk_md5
             FROM nilai_akhir n
             JOIN anggota_rombel ar ON ar.anggota_rombel_id = n.anggota_rombel_id AND ar.deleted_at IS NULL
+            LEFT JOIN deskripsi_mata_pelajaran d ON d.pembelajaran_id = n.pembelajaran_id
+                AND d.anggota_rombel_id = n.anggota_rombel_id AND d.deleted_at IS NULL
             WHERE n.sekolah_id = ? AND ar.semester_id = ? AND n.deleted_at IS NULL
                 AND n.kompetensi_id = CASE WHEN EXISTS (
                     SELECT 1 FROM nilai_akhir k
                     WHERE k.pembelajaran_id = n.pembelajaran_id AND k.kompetensi_id = 1 AND k.deleted_at IS NULL
                 ) THEN 1 ELSE 4 END
-            ORDER BY n.pembelajaran_id, n.anggota_rombel_id, n.updated_at DESC NULLS LAST';
+            ORDER BY n.pembelajaran_id, n.anggota_rombel_id, n.updated_at DESC NULLS LAST, d.updated_at DESC NULLS LAST";
+    }
+
+    /**
+     * Deskripsi sekarang (n.desk_md5) berbeda dengan yang tercatat terkirim (l). Catatan lama tanpa sidik dianggap
+     * "dikirim tanpa deskripsi": sama dengan md5('|') = siswa tanpa deskripsi.
+     */
+    private function sqlDeskripsiBeda(): string
+    {
+        return "COALESCE(l.deskripsi_md5, md5('|')) <> n.desk_md5";
+    }
+
+    /**
+     * Deskripsi rapor (capaian + perlu peningkatan, seperti di cetak rapor) → satu teks ≤ 300 karakter, batas kolom
+     * ket_kognitif di Dapodik. Bila terlalu panjang, keduanya dipendekkan di batas koma/kalimat supaya bagian
+     * "perlu peningkatan" tidak hilang. Null bila siswa tidak punya deskripsi.
+     */
+    private function ringkasDeskripsi(?string $capaian, ?string $perlu, int $maks = 300): ?string
+    {
+        $bersih = fn ($s) => trim((string) preg_replace('/\s+/u', ' ', (string) $s));
+        $akhiri = fn ($s) => $s === '' || preg_match('/[.!?]$/u', $s) ? $s : $s.'.';
+        $a = $akhiri($bersih($capaian));
+        $b = $akhiri($bersih($perlu));
+        if ($a === '' || $b === '') {
+            $satu = $a.$b;
+
+            return $satu === '' ? null : $this->potongDeskripsi($satu, $maks);
+        }
+        $ruang = $maks - 1; // satu spasi pemisah
+        if (mb_strlen($a) + mb_strlen($b) > $ruang) {
+            $a = $this->potongDeskripsi($a, max(intdiv($ruang, 2), $ruang - mb_strlen($b)));
+            $b = $this->potongDeskripsi($b, $ruang - mb_strlen($a));
+        }
+
+        return $a.' '.$b;
+    }
+
+    /** Potong ke ≤ $maks karakter: di koma/titik terakhir bila tidak terlalu pendek, selain itu di batas kata + "...". */
+    private function potongDeskripsi(string $s, int $maks): string
+    {
+        if (mb_strlen($s) <= $maks) {
+            return $s;
+        }
+        $awal = mb_substr($s, 0, $maks - 1);
+        $koma = max((int) mb_strrpos($awal, ', '), (int) mb_strrpos($awal, '. '), (int) mb_strrpos($awal, '; '));
+        if ($koma >= $maks * 0.6) {
+            return rtrim(mb_substr($awal, 0, $koma), ' ,;.').'.';
+        }
+        $awal = mb_substr($s, 0, $maks - 3);
+        $spasi = (int) mb_strrpos($awal, ' ');
+
+        return rtrim($spasi >= $maks * 0.6 ? mb_substr($awal, 0, $spasi) : $awal, ' ,;.').'...';
     }
 
     private function statusRombel(array $r): string
@@ -539,7 +657,7 @@ class KirimNilaiDapodikController extends Controller
             return $r['matev_terkirim'] > 0 ? 'lama' : 'belum';
         }
         // Mapel tanpa nilai tidak dikirim, jadi tidak dihitung sebagai perubahan.
-        if ($r['nilai_berubah'] > 0 || $r['nilai_baru'] > 0) {
+        if ($r['nilai_berubah'] > 0 || $r['nilai_baru'] > 0 || $r['deskripsi_berubah'] > 0) {
             return 'berubah';
         }
 

@@ -4,6 +4,7 @@
  * - Pengaturan koneksi tidak pernah dikosongkan saat tes gagal; galat Dapodik + saran + IP server ditampilkan.
  * - Status per kelas: Belum dikirim / Ada perubahan (→ Kirim Ulang) / Terkirim, dengan rincian per mapel & siswa.
  * - Pengiriman per mapel dengan progres; Kirim Ulang hanya mengirim nilai yang baru / berubah.
+ * - Deskripsi capaian kompetensi ikut dikirim (diringkas ≤ 300 karakter); perubahan deskripsi juga terpantau.
  * Halaman lama tetap ada di /sinkronisasi/kirim-nilai-dapodik-lama.
  */
 definePage({
@@ -121,7 +122,7 @@ const gayaStatus = {
   tanpa_mapel: { warna: 'secondary', teks: 'Belum ada mapel', ikon: 'tabler-books-off' },
 }
 const perluKirim = r => ['belum', 'berubah', 'lama'].includes(r.status)
-const jumlahPerubahan = r => r.nilai_baru + r.nilai_berubah
+const jumlahPerubahan = r => r.nilai_baru + r.nilai_berubah + (r.deskripsi_berubah || 0)
 const persen = (a, b) => (b ? Math.round((a / b) * 100) : 0)
 
 const saring = ref('semua')
@@ -160,11 +161,12 @@ const lihatRincian = async r => {
   rincian.value = { tampil: true, memuat: true, rombel: r, data: null, buka: {} }
   await muatRincian()
 }
+const adaRinci = m => m.berubah.length || m.baru.length || m.deskripsi?.length
 const statusMapel = m => {
   if (!m.nilai_total) return { warna: 'secondary', teks: 'Tanpa nilai (tidak dikirim)' }
   if (!m.id_evaluasi) return { warna: 'error', teks: 'Belum dikirim' }
   if (!m.nilai_terkirim && !m.nilai_berubah) return { warna: 'error', teks: 'Belum dikirim' }
-  if (m.nilai_baru || m.nilai_berubah) return { warna: 'warning', teks: 'Ada perubahan' }
+  if (m.nilai_baru || m.nilai_berubah || m.deskripsi_berubah) return { warna: 'warning', teks: 'Ada perubahan' }
 
   return { warna: 'success', teks: 'Terkirim' }
 }
@@ -204,8 +206,8 @@ const kirimKelas = async (r, semua, hanyaMapel = null) => {
     })
     // Mapel tanpa nilai tidak dikirim (mata evaluasi kosong tidak berguna & sering ditolak Dapodik).
     const target = detail.mapel.filter(m => m.nilai_total > 0 && (hanyaMapel ? m.pembelajaran_id === hanyaMapel
-      : semua || m.nilai_baru + m.nilai_berubah > 0))
-    kelas.mapel = target.map(m => ({ id: m.pembelajaran_id, nama: m.nama, ada_matev: !!m.id_evaluasi, status: 'menunggu', dikirim: 0, pesan: '' }))
+      : semua || jumlahPerubahan(m) > 0))
+    kelas.mapel = target.map(m => ({ id: m.pembelajaran_id, nama: m.nama, ada_matev: !!m.id_evaluasi, status: 'menunggu', dikirim: 0, deskripsi: 0, pesanDeskripsi: '', pesan: '' }))
     if (!kelas.mapel.length) {
       kelas.tahap = 'Tidak ada perubahan untuk dikirim.'
 
@@ -236,14 +238,17 @@ const kirimKelas = async (r, semua, hanyaMapel = null) => {
           })
           lewati = res.lewati
           dikirim += res.dikirim
+          m.deskripsi += res.deskripsi || 0
+          if (res.pesan_deskripsi) m.pesanDeskripsi = res.pesan_deskripsi
           m.dikirim = dikirim
           if (res.sisa) m.pesan = `${dikirim} nilai terkirim, melanjutkan ${res.sisa} lagi…`
         } while (res.sisa > 0 && res.dikirim > 0 && !proses.value.berhenti)
         res.dikirim = dikirim
         m.dikirim = res.dikirim
         m.status = res.ok ? (res.dikirim ? 'ok' : 'lewat') : 'gagal'
-        m.pesan = res.ok ? (res.dikirim ? `${res.dikirim} nilai terkirim` : 'Mata evaluasi terkirim, nilai tidak berubah')
+        m.pesan = res.ok ? (res.dikirim ? `${res.dikirim} nilai terkirim${m.deskripsi ? ` (${m.deskripsi} dengan deskripsi)` : ''}` : 'Mata evaluasi terkirim, nilai tidak berubah')
           : `${res.dikirim} terkirim, ${res.gagal} gagal: ${res.pesan}`
+        if (m.pesanDeskripsi) m.pesan += ` · ${m.pesanDeskripsi}`
         if (!res.ok && res.saran) proses.value.galat = { pesan: res.pesan, saran: res.saran }
         if (res.ok && res.sisa > 0) {
           m.status = 'batal'
@@ -541,6 +546,7 @@ const ikonLangkah = {
                 <div v-if="r.status !== 'belum' && r.status !== 'lama' && jumlahPerubahan(r)" class="d-flex gap-1 flex-wrap">
                   <VChip v-if="r.nilai_berubah" size="x-small" color="warning" label>{{ r.nilai_berubah }} berubah</VChip>
                   <VChip v-if="r.nilai_baru" size="x-small" color="info" label>+{{ r.nilai_baru }} baru</VChip>
+                  <VChip v-if="r.deskripsi_berubah" size="x-small" color="primary" label>{{ r.deskripsi_berubah }} deskripsi</VChip>
                 </div>
                 <span v-else class="text-medium-emphasis">-</span>
               </td>
@@ -596,7 +602,9 @@ const ikonLangkah = {
           </tbody>
         </VTable>
         <VCardText class="text-caption text-medium-emphasis">
-          <b>Kirim Ulang</b> hanya mengirim nilai yang baru atau berubah sejak terakhir dikirim. Kelas berstatus
+          <b>Kirim Ulang</b> hanya mengirim nilai yang baru atau berubah sejak terakhir dikirim. Deskripsi capaian
+          kompetensi ikut dikirim (diringkas maksimal 300 karakter sesuai batas Dapodik); deskripsi yang berubah juga
+          membuat kelas perlu dikirim ulang. Kelas berstatus
           <i>Terkirim (cara lama)</i> dikirim dari halaman lama sehingga rinciannya belum tercatat — kirim ulang sekali
           agar perubahan berikutnya terpantau.
           <RouterLink :to="{ name: 'sinkronisasi-kirim-nilai-dapodik-lama' }">Buka halaman lama</RouterLink>.
@@ -638,11 +646,11 @@ const ikonLangkah = {
             </thead>
             <tbody>
               <template v-for="m in rincian.data.mapel" :key="m.pembelajaran_id">
-                <tr :class="{ 'cursor-pointer': m.berubah.length || m.baru.length }"
-                  @click="(m.berubah.length || m.baru.length) && (rincian.buka[m.pembelajaran_id] = !rincian.buka[m.pembelajaran_id])">
+                <tr :class="{ 'cursor-pointer': adaRinci(m) }"
+                  @click="adaRinci(m) && (rincian.buka[m.pembelajaran_id] = !rincian.buka[m.pembelajaran_id])">
                   <td class="py-2">
                     <div class="d-flex align-center gap-1">
-                      <VIcon v-if="m.berubah.length || m.baru.length" size="18"
+                      <VIcon v-if="adaRinci(m)" size="18"
                         :icon="rincian.buka[m.pembelajaran_id] ? 'tabler-chevron-down' : 'tabler-chevron-right'" />
                       <div>
                         <div class="font-weight-medium text-high-emphasis text-wrap">{{ m.nama }}</div>
@@ -668,7 +676,8 @@ const ikonLangkah = {
                       <VChip v-if="m.nilai_baru && (m.nilai_terkirim || m.nilai_berubah)" size="x-small" color="info" label>
                         +{{ m.nilai_baru }} baru
                       </VChip>
-                      <span v-if="!m.nilai_berubah && !(m.nilai_baru && (m.nilai_terkirim || m.nilai_berubah))"
+                      <VChip v-if="m.deskripsi_berubah" size="x-small" color="primary" label>{{ m.deskripsi_berubah }} deskripsi</VChip>
+                      <span v-if="!m.nilai_berubah && !m.deskripsi_berubah && !(m.nilai_baru && (m.nilai_terkirim || m.nilai_berubah))"
                         class="text-medium-emphasis">-</span>
                     </div>
                   </td>
@@ -691,12 +700,21 @@ const ikonLangkah = {
                         </VChip>
                       </div>
                     </div>
-                    <div v-if="m.baru.length">
+                    <div v-if="m.baru.length" class="mb-2">
                       <div class="text-caption text-medium-emphasis mb-1">Nilai baru (belum pernah dikirim):</div>
                       <div class="d-flex flex-wrap gap-2">
                         <VChip v-for="(s, i) in m.baru" :key="i" size="small" variant="tonal" color="info">
                           {{ s.nama }}: <b class="ms-1">{{ s.baru }}</b>
                         </VChip>
+                      </div>
+                    </div>
+                    <div v-if="m.deskripsi?.length">
+                      <div class="text-caption text-medium-emphasis mb-1">
+                        Deskripsi baru / berubah (nilai sama) — yang akan dikirim ke Dapodik:
+                      </div>
+                      <div v-for="(s, i) in m.deskripsi" :key="i" class="deskripsi-siswa">
+                        <b>{{ s.nama }}</b>
+                        <span class="text-medium-emphasis">{{ s.deskripsi || '(deskripsi dihapus — dikirim tanpa deskripsi)' }}</span>
                       </div>
                     </div>
                   </td>
@@ -778,7 +796,7 @@ const ikonLangkah = {
       <VCard title="Kirim semua kelas yang perlu?">
         <VCardText>
           {{ jumlahPerlu }} kelas berstatus belum dikirim / ada perubahan akan dikirim satu per satu. Kelas yang
-          sudah pernah dikirim hanya mengirim nilai yang baru atau berubah.
+          sudah pernah dikirim hanya mengirim nilai/deskripsi yang baru atau berubah.
         </VCardText>
         <VCardActions class="pa-4">
           <VSpacer />
@@ -813,6 +831,22 @@ const ikonLangkah = {
 
 .baris-rinci {
   background: rgba(var(--v-theme-on-surface), 0.03);
+}
+
+.deskripsi-siswa {
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+  padding-block: 4px;
+  white-space: normal;
+}
+
+.deskripsi-siswa b {
+  flex: 0 0 180px;
+}
+
+.deskripsi-siswa + .deskripsi-siswa {
+  border-block-start: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
 .langkah + .langkah {
