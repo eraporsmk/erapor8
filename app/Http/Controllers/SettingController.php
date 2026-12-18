@@ -697,7 +697,7 @@ class SettingController extends Controller
         $user_roles = $user->rolesTeams;
         $roles = [];
         if($user->guru_id){
-            $roles = Role::select('id as value', 'display_name as text')->whereIn('name', ['waka', 'kaprog', 'internal'])->orderBy('id')->get();
+            $roles = Role::select('id as value', 'display_name as text')->whereIn('name', ['waka', 'kaprog', 'internal', 'pembimbing'])->orderBy('id')->get();
         }
         $user->password_bawaan = $this->passwordBawaan($user->password, $user->default_password);
         $user->makeHidden('password');

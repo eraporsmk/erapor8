@@ -287,7 +287,6 @@ const notif = ref({
   title: null,
   text: null,
 })
-const role_guru = [7, 8, 9];
 const confirmDelete = async (val) => {
   if (val) {
     await $api('/setting/update-user', {
@@ -561,7 +560,7 @@ const masukSebagai = async () => {
                   :disabled="loadHapus[`${filterRole(roles, permission.pivot.role_id)}-${permission.name}`]"
                   color="error" icon="tabler-trash"
                   @click="hapusAkses(getRoleName(roles, permission.pivot.role_id), permission.name)"
-                  v-if="role_guru.includes(permission.pivot.role_id)" />
+                  v-if="availableRoles.some(role => role.value === permission.pivot.role_id)" />
               </td>
             </tr>
           </tbody>
@@ -569,7 +568,7 @@ const masukSebagai = async () => {
         <template v-if="availableRoles.length">
           <VCardText>
             <h4>Tambah Hak Akses di Tahun Pelajaran {{ $semester.nama }}</h4>
-            <VCheckbox v-for="role in availableRoles" :key="role" v-model="selectedRoles" :label="role.text"
+            <VCheckbox v-for="role in availableRoles" :key="role.value" v-model="selectedRoles" :label="role.text"
               :value="role.value" />
           </VCardText>
         </template>
