@@ -39,7 +39,7 @@ class MonitoringController extends Controller
             $query->where('semester_id', request()->semester_id);
             $query->where('sekolah_id', request()->sekolah_id);
         })
-        ->with(['rombongan_belajar'])
+        ->with(['rombongan_belajar', 'pengajarTambahan'])
         ->withCount([
                 'anggota_rombel',
         ])
@@ -65,8 +65,9 @@ class MonitoringController extends Controller
             $query->whereNotNull('kelompok_id');
             $query->whereNotNull('no_urut');
             //$query->whereNull('induk_pembelajaran_id');
-            $query->orWhereHas('pengajar', function($query){
-                $query->where('nama', 'ILIKE', '%' . request()->q . '%');
+            $namaGuru = fn ($guru) => $guru->where('nama', 'ILIKE', '%' . request()->q . '%');
+            $query->orWhere(function ($query) use ($namaGuru) {
+                $query->whereHas('pengajar', $namaGuru)->orWhereHas('pengajarTambahan', $namaGuru);
             });
             $query->whereNotNull('kelompok_id');
             $query->whereNotNull('no_urut');
@@ -80,7 +81,8 @@ class MonitoringController extends Controller
                 'induk_pembelajaran_id' => $item->induk_pembelajaran_id,
                 'rombel' => $item->rombongan_belajar->nama,
                 'nama_mata_pelajaran' => $item->nama_mata_pelajaran,
-                'guru' => $item->guru_pengajar_id ? $item->pengajar->nama_lengkap : $item->guru->nama_lengkap,
+                'guru' => $item->pengajarTambahan->pluck('nama_lengkap')
+                    ->prepend(($item->pengajar ?? $item->guru)?->nama_lengkap)->filter()->implode(', '),
                 'pd_count' => $item->anggota_rombel_count,
                 'pd_dinilai' => $this->anggota_dinilai($item->pembelajaran_id, $item->rombongan_belajar_id),
                 'kkm' => $item->kkm,

@@ -16,6 +16,7 @@ use App\Models\NilaiAkhir;
 use App\Models\NilaiSumatif;
 use App\Models\Semester;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 
 class RombelController extends Controller
 {
@@ -66,9 +67,18 @@ class RombelController extends Controller
         } else {
             $kurikulum = 2017;
         }
-        $data = Pembelajaran::with(['guru', 'pengajar'])->where(function($query){
+        $data = Pembelajaran::with(['guru', 'pengajar', 'pengajarTambahan:guru.guru_id'])->where(function($query){
             $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
         })->orderBy('kelompok_id')->orderBy('no_urut')->orderBy('mata_pelajaran_id')->get();
+        foreach ($data as $item) {
+            $item->multi_pengajar = (string) $item->mata_pelajaran_id === Pembelajaran::MAPEL_PKL;
+            if ($item->multi_pengajar) {
+                $item->guru_pengajar_ids = array_values(array_filter([
+                    $item->guru_pengajar_id, ...$item->pengajarTambahan->modelKeys(),
+                ]));
+            }
+            $item->unsetRelation('pengajarTambahan');
+        }
         return response()->json([
             'data' => $data,
             'guru' => Ptk::where(function($query){
@@ -88,33 +98,51 @@ class RombelController extends Controller
         ]);
     }
     public function simpan_pembelajaran(){
-        /*foreach(request()->all() as $item){
-            Pembelajaran::where('pembelajaran_id', $item['pembelajaran_id'])->update([
-                'nama_mata_pelajaran' => $item['nama_mata_pelajaran'],
-                'guru_pengajar_id' => $item['guru_pengajar_id'],
-                'kelompok_id' => $item['kelompok_id'],
-                'no_urut' => $item['no_urut']
-            ]);
-        }*/
-        foreach(request()->pembelajaran_id as $pembelajaran_id){
-            Pembelajaran::where('pembelajaran_id', $pembelajaran_id)->update([
-                'nama_mata_pelajaran' => request()->nama[$pembelajaran_id],
-                'guru_pengajar_id' => request()->guru_pengajar_id[$pembelajaran_id],
-                'kelompok_id' => request()->kelompok_id[$pembelajaran_id],
-                'no_urut' => request()->no_urut[$pembelajaran_id],
-            ]);
-        }
-        $data = [
-            'request' => request()->all(),
-        ];
-        return response()->json($data);
-    }
-    public function hapus_pembelajaran(){
-        Pembelajaran::where('pembelajaran_id', request()->pembelajaran_id)->update([
-            'guru_pengajar_id' => NULL,
-            'kelompok_id' => NULL,
-            'no_urut' => NULL
+        request()->validate([
+            'pembelajaran_id' => 'required|array',
+            'pembelajaran_id.*' => 'uuid|distinct',
+            'guru_pengajar_id' => 'required|array',
+            'guru_pengajar_id.*.*' => 'uuid',
         ]);
+
+        DB::transaction(function () {
+            $rows = Pembelajaran::whereKey(array_values(request()->pembelajaran_id))
+                ->orderBy('pembelajaran_id')->lockForUpdate()->get();
+            abort_unless($rows->count() === count(request()->pembelajaran_id), 422, 'Data pembelajaran berubah. Muat ulang kelas.');
+            foreach ($rows as $row) {
+                $id = $row->getKey();
+                $pilihan = request()->guru_pengajar_id[$id];
+                $pkl = (string) $row->mata_pelajaran_id === Pembelajaran::MAPEL_PKL;
+                abort_if(!$pkl && is_array($pilihan), 422, 'Hanya PKL yang dapat memiliki beberapa guru.');
+                $guru = array_values(array_unique(Arr::wrap($pilihan)));
+                if ($pkl && $guru) {
+                    $jumlah = Ptk::where('sekolah_id', $row->sekolah_id)->whereKey($guru)->count();
+                    abort_unless($jumlah === count($guru), 422, 'Guru PKL tidak sesuai dengan sekolah.');
+                }
+                $row->update([
+                    'nama_mata_pelajaran' => request()->nama[$id],
+                    'guru_pengajar_id' => array_shift($guru),
+                    'kelompok_id' => request()->kelompok_id[$id],
+                    'no_urut' => request()->no_urut[$id],
+                ]);
+                if ($pkl) {
+                    $row->pengajarTambahan()->sync($guru);
+                }
+            }
+        });
+        return response()->json(['request' => request()->all()]);
+    }
+
+    public function hapus_pembelajaran(){
+        DB::transaction(function () {
+            $row = Pembelajaran::lockForUpdate()->findOrFail(request()->pembelajaran_id);
+            $row->update([
+                'guru_pengajar_id' => null,
+                'kelompok_id' => null,
+                'no_urut' => null,
+            ]);
+            $row->pengajarTambahan()->detach();
+        });
     }
     /**
      * Hapus rombel MATPEL PILIHAN (jenis_rombel 16) — mis. rombel ganda karena dibuat ulang di Dapodik.
