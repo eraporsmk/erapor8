@@ -78,6 +78,8 @@ Route::group(['middleware' => 'auth:sanctum'], function () {
         Route::get('/check-update', [SettingController::class, 'check_update']);
         Route::post('/proses-update', [SettingController::class, 'proses_update']);
         Route::post('/proses-backup', [SettingController::class, 'proses_backup']);
+        Route::post('/inspect-backup', [SettingController::class, 'inspect_backup']);
+        Route::post('/proses-restore', [SettingController::class, 'proses_restore']);
         Route::get('/unduh-backup/{file}', [SettingController::class, 'unduh_backup']);
         Route::post('/upload-restore', [SettingController::class, 'upload_restore']);
         Route::post('/hapus-file', [SettingController::class, 'hapus_file']);

@@ -2,8 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Services\BackupArchiveService;
+use App\Services\PostgresRestoreService;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 
 class Restore extends Command
 {
@@ -19,26 +20,36 @@ class Restore extends Command
      *
      * @var string
      */
-    protected $description = 'Command description';
+    protected $description = 'Restore database backup with archive validation, strict ON_ERROR_STOP, and auto-rollback';
 
     /**
      * Execute the console command.
      */
-    public function handle()
-    {
-        //DB::select("DROP SCHEMA IF EXISTS ref CASCADE");
-        //DB::select("DROP SCHEMA IF EXISTS dapodik CASCADE");
-        //DB::select("DROP SCHEMA IF EXISTS public CASCADE");
-        //DB::select("CREATE SCHEMA public");
-        //$this->call('migrate:refresh');
-        //$this->call('migrate:reset');
-        //$this->call('backup:restore');
-        $options = [
-            '--backup' => 'latest',
-            '--no-interaction' => TRUE,
-            '--reset' => TRUE
-        ];
-        $this->call('backup:restore', $options);
-        $this->call('app:update');
+    public function handle(
+        BackupArchiveService $backupArchiveService,
+        PostgresRestoreService $postgresRestoreService
+    ): int {
+        $folder = strtolower(str_replace(' ', '-', config('app.name')));
+        $backupDir = storage_path('app/private/' . $folder);
+        $targetZip = $backupArchiveService->findLatestBackupZip($backupDir);
+
+        if ($targetZip === null) {
+            $this->error("Berkas backup .zip tidak ditemukan di {$backupDir}.");
+            return self::FAILURE;
+        }
+
+        $result = $postgresRestoreService->restoreFromZip(
+            $targetZip,
+            fn (string $msg) => $this->info($msg),
+            true
+        );
+
+        if (!$result['success']) {
+            $this->error($result['message']);
+            return self::FAILURE;
+        }
+
+        $this->info($result['message']);
+        return self::SUCCESS;
     }
 }
