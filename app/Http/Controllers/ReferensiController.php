@@ -183,7 +183,7 @@ class ReferensiController extends Controller
                 }
                 $query->where('sekolah_id', request()->sekolah_id);
                 $query->where('semester_id', request()->semester_id);
-                $query->orWhere('guru_pengajar_id', request()->guru_id);
+                $query->orWhere(fn ($q) => $q->pengajarYangDitugaskan(request()->guru_id));
                 $query->whereNotNull('kelompok_id');
                 $query->whereNotNull('no_urut');
                 //$query->whereNull('induk_pembelajaran_id');
@@ -222,7 +222,7 @@ class ReferensiController extends Controller
                 }
                 $query->where('sekolah_id', request()->sekolah_id);
                 $query->where('semester_id', request()->semester_id);
-                $query->orWhere('guru_pengajar_id', request()->guru_id);
+                $query->orWhere(fn ($q) => $q->pengajarYangDitugaskan(request()->guru_id));
                 $query->whereNotNull('kelompok_id');
                 $query->whereNotNull('no_urut');
                 if(request()->add_kd && !request()->rombongan_belajar_id){
@@ -274,7 +274,7 @@ class ReferensiController extends Controller
                 $query->whereNotNull('kelompok_id');
                 $query->where('sekolah_id', request()->sekolah_id);
                 $query->where('semester_id', request()->semester_id);
-                $query->orWhere('guru_pengajar_id', request()->guru_id);
+                $query->orWhere(fn ($q) => $q->pengajarYangDitugaskan(request()->guru_id));
                 $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
                 $query->whereNotNull('kelompok_id');
                 $query->where('sekolah_id', request()->sekolah_id);
@@ -298,7 +298,7 @@ class ReferensiController extends Controller
             $query->whereNotNull('kelompok_id');
             $query->where('sekolah_id', request()->sekolah_id);
             $query->where('semester_id', request()->semester_id);
-            $query->orWhere('guru_pengajar_id', request()->guru_id);
+            $query->orWhere(fn ($q) => $q->pengajarYangDitugaskan(request()->guru_id));
             if(request()->rombongan_belajar_id){
                 $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
             }
@@ -391,7 +391,7 @@ class ReferensiController extends Controller
                             $query->where('sekolah_id', request()->sekolah_id);
                             $query->where('semester_id', request()->semester_id);
                             $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
-                            $query->orWhere('guru_pengajar_id', request()->guru_id);
+                            $query->orWhere(fn ($q) => $q->pengajarYangDitugaskan(request()->guru_id));
                             $query->where('sekolah_id', request()->sekolah_id);
                             $query->where('semester_id', request()->semester_id);
                             $query->where('rombongan_belajar_id', request()->rombongan_belajar_id);
@@ -1036,7 +1036,7 @@ class ReferensiController extends Controller
                         $query->where('sekolah_id', request()->sekolah_id);
                         $query->where('mata_pelajaran_id', $mata_pelajaran_id);
                         $query->where('rombongan_belajar_id', $rombongan_belajar_id);
-                        $query->orWhere('guru_pengajar_id', request()->guru_id);
+                        $query->orWhere(fn ($q) => $q->pengajarYangDitugaskan(request()->guru_id));
                         $query->where('semester_id', request()->semester_id);
                         $query->where('sekolah_id', request()->sekolah_id);
                         $query->where('mata_pelajaran_id', $mata_pelajaran_id);
@@ -1062,7 +1062,7 @@ class ReferensiController extends Controller
                         $query->where('semester_id', request()->semester_id);
                         $query->where('sekolah_id', request()->sekolah_id);
                         $query->where('mata_pelajaran_id', $mata_pelajaran_id);
-                        $query->orWhere('guru_pengajar_id', request()->guru_id);
+                        $query->orWhere(fn ($q) => $q->pengajarYangDitugaskan(request()->guru_id));
                         $query->where('semester_id', request()->semester_id);
                         $query->where('sekolah_id', request()->sekolah_id);
                         $query->where('mata_pelajaran_id', $mata_pelajaran_id);

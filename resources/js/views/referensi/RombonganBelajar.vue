@@ -124,13 +124,14 @@ const getAnggota = async (rombongan_belajar_id) => {
         }
     })
 }
-const form = ref({
+const emptyForm = () => ({
     pembelajaran_id: {},
     nama: {},
     guru_pengajar_id: {},
     kelompok_id: {},
     no_urut: {},
 })
+const form = ref(emptyForm())
 const getPembelajaran = async (rombongan_belajar_id) => {
     isLoading.value = true
     rombonganBelajarId.value = rombongan_belajar_id
@@ -145,11 +146,12 @@ const getPembelajaran = async (rombongan_belajar_id) => {
         onResponse({ request, response, options }) {
             let getData = response._data
             dialogTitle.value = `Pembelajaran Kelas ${getData.rombel.nama}`
+            form.value = emptyForm()
             pembelajaran.value = getData.data
             getData.data.forEach(item => {
                 form.value.pembelajaran_id[item.pembelajaran_id] = item.pembelajaran_id
                 form.value.nama[item.pembelajaran_id] = item.nama_mata_pelajaran
-                form.value.guru_pengajar_id[item.pembelajaran_id] = item.guru_pengajar_id
+                form.value.guru_pengajar_id[item.pembelajaran_id] = item.guru_pengajar_ids ?? item.guru_pengajar_id
                 form.value.kelompok_id[item.pembelajaran_id] = item.kelompok_id
                 form.value.no_urut[item.pembelajaran_id] = item.no_urut
             });
@@ -213,7 +215,12 @@ const savePembelajaran = async () => {
     await $api('/referensi/rombongan-belajar/simpan-pembelajaran', {
         method: 'POST',
         body: form.value,
-        onResponse() {
+        onResponse({ response }) {
+            if (!response.ok) {
+                snackBarText.value = response._data?.message || 'Pembelajaran gagal disimpan'
+                isSnackbarVisible.value = true
+                return
+            }
             snackBarText.value = 'Pembelajaran berhasil disimpan'
             snackBarLocaltion.value = 'top'
             isSnackbarVisible.value = true

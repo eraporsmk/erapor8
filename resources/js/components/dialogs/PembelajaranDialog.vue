@@ -94,7 +94,7 @@ const hapus = async (pembelajaran_id) => {
             </tr>
           </template>
           <template v-else-if="listData.length">
-            <tr v-for="(item, index) in listData" :class="{ 'bg-light-warning': item.induk_pembelajaran_id }">
+            <tr v-for="(item, index) in listData" :key="item.pembelajaran_id" :class="{ 'bg-light-warning': item.induk_pembelajaran_id }">
               <td class="text-center">{{ index + 1 }}</td>
               <td>
                 <AppTextField style="inline-size: 15.5rem;" v-model="form.nama[item.pembelajaran_id]" />
@@ -119,6 +119,7 @@ const hapus = async (pembelajaran_id) => {
               <td>
                 <AppAutocomplete style="inline-size: 15.5rem;" :items="listGuru" placeholder="== Pilih Guru Pengajar =="
                   item-title="nama_lengkap" item-value="guru_id" v-model="form.guru_pengajar_id[item.pembelajaran_id]"
+                  :multiple="item.multi_pengajar" :chips="item.multi_pengajar" :closable-chips="item.multi_pengajar"
                   clearable />
               </td>
               <td>

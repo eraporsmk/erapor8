@@ -137,12 +137,7 @@ class PklController extends Controller
                 $query->where('tingkat', request()->tingkat);
             }
             $query->whereHas('pembelajaran', function($query){
-                $query->where('guru_id', request()->guru_id);
-                $query->where('mata_pelajaran_id', 800001000);
-                $query->where('semester_id', request()->semester_id);
-                $query->orWhere('guru_pengajar_id', request()->guru_id);
-                $query->where('mata_pelajaran_id', 800001000);
-                $query->where('semester_id', request()->semester_id);
+                $query->pklUntukGuru(request()->guru_id, request()->sekolah_id, request()->semester_id);
             });
         })->orderBy('nama')->get();
         return $data;
@@ -182,9 +177,8 @@ class PklController extends Controller
     }
     private function get_tp(){
         $data = TujuanPembelajaran::whereHas('tp_mapel', function($query){
-            $query->where('guru_id', request()->guru_id);
-            $query->where('mata_pelajaran_id', 800001000);
-            $query->where('semester_id', request()->semester_id);
+            $query->pklUntukGuru(request()->guru_id, request()->sekolah_id, request()->semester_id)
+                ->where('pembelajaran.rombongan_belajar_id', request()->rombongan_belajar_id);
         })->get();
         return $data;
     }

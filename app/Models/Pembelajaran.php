@@ -15,6 +15,35 @@ class Pembelajaran extends Model
 	protected $table = 'pembelajaran';
 	protected $primaryKey = 'pembelajaran_id';
 	protected $guarded = [];
+    public const MAPEL_PKL = '800001000';
+
+    public function pengajarTambahan()
+    {
+        return $this->belongsToMany(Ptk::class, 'pengajar_pkl', 'pembelajaran_id', 'guru_id');
+    }
+
+    public function scopePklUntukGuru($query, $guruId, $sekolahId, $semesterId)
+    {
+        return $query->where('pembelajaran.mata_pelajaran_id', self::MAPEL_PKL)
+            ->where('pembelajaran.sekolah_id', $sekolahId)
+            ->where('pembelajaran.semester_id', $semesterId)
+            ->where(function ($query) use ($guruId) {
+                $query->where('pembelajaran.guru_id', $guruId)
+                    ->orWhere(fn ($q) => $q->pengajarYangDitugaskan($guruId));
+            });
+    }
+
+    public function scopePengajarYangDitugaskan($query, $guruId)
+    {
+        return $query->where(function ($query) use ($guruId) {
+            $query->where('guru_pengajar_id', $guruId)
+                ->orWhere(function ($query) use ($guruId) {
+                    $query->where('mata_pelajaran_id', self::MAPEL_PKL)
+                        ->whereHas('pengajarTambahan', fn ($guru) => $guru->whereKey($guruId));
+                });
+        });
+    }
+
 	public function matev_rapor(){
 		return $this->hasOne(MatevRapor::class, 'pembelajaran_id', 'pembelajaran_id');
 	}

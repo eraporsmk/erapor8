@@ -238,7 +238,7 @@ class DashboardController extends Controller
           $query->where('guru_id', request()->guru_id);
           $query->whereNotNull('kelompok_id');
           $query->whereNotNull('no_urut');
-          $query->orWhere('guru_pengajar_id', request()->guru_id);
+          $query->orWhere(fn ($q) => $q->pengajarYangDitugaskan(request()->guru_id));
           $query->where('semester_id', request()->semester_id);
           $query->where('sekolah_id', request()->sekolah_id);
           $query->whereNotNull('kelompok_id');
