@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Models\Team;
 use App\Models\Permission;
 use App\Models\Kelompok;
+use App\Services\DumpPostgres;
 use File;
 
 class Update extends Command
@@ -21,7 +22,7 @@ class Update extends Command
      *
      * @var string
      */
-    protected $signature = 'app:update';
+    protected $signature = 'app:update {--skip-backup : Lewati backup database pra-update}';
 
     /**
      * The console command description.
@@ -35,6 +36,26 @@ class Update extends Command
      */
     public function handle()
     {
+        if (!$this->option('skip-backup')) {
+            $this->info('Membuat backup database pra-update...');
+            $backupExit = 1;
+            try {
+                $backupExit = $this->call('backup:run', [
+                    '--only-db' => true,
+                    '--disable-notifications' => true,
+                ]);
+            } catch (\Throwable $e) {
+                $backupExit = 1;
+            }
+            if ($backupExit !== 0) {
+                try {
+                    $folder = strtolower(str_replace(' ', '-', (string) config('app.name', 'e-rapor-smk')));
+                    app(DumpPostgres::class)->backupZip(storage_path('app/private/' . $folder));
+                } catch (\Throwable $e) {
+                    $this->warn('Backup pra-update gagal: ' . $e->getMessage());
+                }
+            }
+        }
         $all_semester = Semester::whereHas('tahun_ajaran', function($query){
             $query->where('periode_aktif', 1);
         })->get();
